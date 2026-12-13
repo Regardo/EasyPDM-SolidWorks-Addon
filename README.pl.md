@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/easypdm-logo.svg" alt="EasyPDM logo" width="110"></p>
+<a href="#instalacja"><img src="docs/images/banner.png" alt="EasyPDM dla SolidWorks — numery, rewizje, blokady, BOM i wypełnione tabliczki rysunkowe. Darmowy, open source." width="100%"></a>
 
 # EasyPDM dla SolidWorks
 

@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/easypdm-logo.svg" alt="EasyPDM logo" width="110"></p>
+<a href="#installation"><img src="docs/images/banner.png" alt="EasyPDM for SolidWorks — numbers, revisions, locks, BOMs and filled-in title blocks. Free, open source." width="100%"></a>
 
 # EasyPDM for SolidWorks
 

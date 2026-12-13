@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/easypdm-logo.svg" alt="EasyPDM logo" width="110"></p>
+<a href="#installation"><img src="docs/images/banner.png" alt="EasyPDM für SolidWorks — Nummern, Revisionen, Sperren, Stücklisten und ausgefüllte Schriftfelder. Kostenlos, Open Source." width="100%"></a>
 
 # EasyPDM für SolidWorks
 
