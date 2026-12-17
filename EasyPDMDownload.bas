@@ -253,6 +253,7 @@ Private Function T_PL(ByVal key As String) As String
         Case "Dl_NoAttachments": T_PL = ": brak plikow CAD do pobrania (element nie ma zalacznikow)."
         Case "Dl_WrongFormatPrefix": T_PL = ": zalacznik oznaczony jako plik CAD ma nieoczekiwane rozszerzenie """
         Case "Dl_WrongFormatSuffix": T_PL = """ (oczekiwano .sldprt/.sldasm) -- pomijam, zeby nie probowac otworzyc niewlasciwego pliku ("
+        Case "Dl_UnsafeName": T_PL = ": serwer nadal plikowi nazwe z folderem -- pomijam go, zeby nic nie zapisac poza folderem pobierania ("
         Case "Dl_AlreadyInFolder": T_PL = ": juz jest w folderze (biezaca rewizja), pomijanie."
         Case "Dl_KeepingExistingRevisionPrefix": T_PL = ": zachowywanie istniejacej lokalnej rewizji ("
         Case "Dl_DownloadingPrefix": T_PL = "  Pobieranie "
@@ -304,6 +305,7 @@ Private Function T_EN(ByVal key As String) As String
         Case "Dl_NoAttachments": T_EN = ": no CAD files to download (the item has no attachments)."
         Case "Dl_WrongFormatPrefix": T_EN = ": the attachment marked as the CAD file has an unexpected extension """
         Case "Dl_WrongFormatSuffix": T_EN = """ (expected .sldprt/.sldasm) -- skipping it rather than trying to open the wrong file ("
+        Case "Dl_UnsafeName": T_EN = ": the server gave the file a name with a folder in it -- skipping it so nothing is written outside the download folder ("
         Case "Dl_AlreadyInFolder": T_EN = ": already in the folder (current revision), skipping."
         Case "Dl_KeepingExistingRevisionPrefix": T_EN = ": keeping the existing local revision ("
         Case "Dl_DownloadingPrefix": T_EN = "  Downloading "
@@ -355,6 +357,7 @@ Private Function T_DE(ByVal key As String) As String
         Case "Dl_NoAttachments": T_DE = ": keine CAD-Dateien zum Herunterladen (das Element hat keine Anhaenge)."
         Case "Dl_WrongFormatPrefix": T_DE = ": der als CAD-Datei markierte Anhang hat eine unerwartete Erweiterung """
         Case "Dl_WrongFormatSuffix": T_DE = """ (erwartet .sldprt/.sldasm) -- wird uebersprungen, statt die falsche Datei zu oeffnen ("
+        Case "Dl_UnsafeName": T_DE = ": der Server hat der Datei einen Namen mit Ordner gegeben -- wird uebersprungen, damit nichts ausserhalb des Download-Ordners gespeichert wird ("
         Case "Dl_AlreadyInFolder": T_DE = ": bereits im Ordner vorhanden (aktuelle Revision), wird uebersprungen."
         Case "Dl_KeepingExistingRevisionPrefix": T_DE = ": vorhandene lokale Revision wird beibehalten ("
         Case "Dl_DownloadingPrefix": T_DE = "  Herunterladen von "
@@ -432,6 +435,25 @@ End Sub
 ' just downloaded into. Stored as typed, the next default "test" then meant one level deeper,
 ' and each run nested another "test" (GitHub issue #1). So only absolute paths are accepted
 ' and remembered, and a relative one stored by an older macro is not offered again.
+' The last part of a file name the server sends, without any folder, drive or control
+' characters; "" when nothing usable is left. Download joins it to the download folder, and a
+' name carrying a path ("..\..\Desktop\x.sldprt", "C:\x.sldprt") stored by an older EasyPDM
+' server would otherwise be written outside that folder. A ":" is dropped too: inside a path
+' it would make Windows write an alternate data stream instead of a file.
+Function SafeLeafName(ByVal s As String) As String
+    Dim p As Long, i As Long, c As String, r As String
+    p = InStrRev(s, "\")
+    If InStrRev(s, "/") > p Then p = InStrRev(s, "/")
+    s = Mid(s, p + 1)
+    For i = 1 To Len(s)
+        c = Mid(s, i, 1)
+        If (AscW(c) And &HFFFF&) >= 32 And AscW(c) <> 127 And c <> ":" Then r = r & c
+    Next i
+    r = Trim(r)
+    If r = "." Or r = ".." Then r = ""
+    SafeLeafName = r
+End Function
+
 Function GetDownloadFolder() As String
     GetDownloadFolder = GetSetting(APP_SETTINGS_NAME, SETTINGS_SECTION, "DownloadFolder", "")
     ' Checked with a trailing backslash: a drive's root is stored without it ("D:"), and was
@@ -1553,7 +1575,11 @@ Function DownloadItem(ByVal item As Object, ByVal targetDir As String) As String
     End If
 
     Dim currentName As String
-    currentName = JsonGetString(current, "fileName", "")
+    currentName = SafeLeafName(JsonGetString(current, "fileName", ""))
+    If currentName = "" Then
+        AppendLog "  " & label & T("Dl_UnsafeName") & JsonGetString(current, "fileName", "") & ")"
+        Exit Function
+    End If
 
     ' Extra safeguard INDEPENDENT of the role filtering in FindCurrentAttachment -- in case
     ' a "cad"-role (or role-less) attachment somehow has an unexpected extension (e.g.
@@ -1646,9 +1672,15 @@ Function DownloadItem(ByVal item As Object, ByVal targetDir As String) As String
     ' since the part/assembly file above is already saved successfully at this point.
     Dim currentDrawing As Object
     Set currentDrawing = FindCurrentAttachment(item, attachments, "drawing")
+    Dim drawingName As String
     If Not currentDrawing Is Nothing Then
-        Dim drawingName As String
-        drawingName = JsonGetString(currentDrawing, "fileName", "")
+        drawingName = SafeLeafName(JsonGetString(currentDrawing, "fileName", ""))
+        If drawingName = "" Then
+            AppendLog "  " & label & T("Dl_UnsafeName") & JsonGetString(currentDrawing, "fileName", "") & ")"
+            Set currentDrawing = Nothing
+        End If
+    End If
+    If Not currentDrawing Is Nothing Then
         Dim drawingPath As String
         drawingPath = targetDir & "\" & drawingName
 

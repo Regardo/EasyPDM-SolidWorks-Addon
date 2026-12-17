@@ -6,6 +6,9 @@ and the drawing sheet were released with EasyPDM itself; see the
 
 ## [Unreleased]
 
+### Security
+- **Downloads stay in the download folder.** The Download macro joined the file name the server sent to the download folder as it came; a name with a path in it (`..\..\Desktop\x.sldprt`, `C:\x.sldprt`), stored by an older EasyPDM server, would have been written outside that folder. Only the name's last part is used now, without `:`; a name with nothing usable left is skipped with a message. Needs the new `EasyPDMDownload.swp`.
+
 ### Added
 - **A Folder button.** The add-in's new Folder command picks the folder downloaded and uploaded files go to, once; Upload and Download use it without asking for a folder on every run, and ask only while none is set (the first run, or a macro used without the add-in). A drive's root (`D:\`) chosen in the macros' own prompt is no longer refused and asked for again each time.
 
