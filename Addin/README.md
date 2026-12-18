@@ -11,6 +11,7 @@ menu and the **EasyPDM document panel** in the Task Pane.
 |---|---|
 | **Upload** | Runs the Upload macro (`EasyPDMUpload.swp`, `main`). Refused first when the document, or a component of the assembly, is older than its file in EasyPDM: download the newest, then upload. |
 | **Download** | Runs the Download macro (`EasyPDMDownload.swp`, `main`). |
+| **Folder** | Chooses, with the system folder browser, the folder downloaded and uploaded files go to; Upload and Download then use it without asking. |
 | **Lock** | Locks the active document's item for editing, or releases your lock: pressed while you hold the lock, greyed out for a released item or someone else's lock. |
 | **Log in/out** | Logs in (the Upload macro's `LoginInBrowser`, approved in the browser) or out (`Logout`); pressed while you are signed in. |
 | **Panel** | Opens the document panel. |
