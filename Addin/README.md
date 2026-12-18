@@ -13,7 +13,7 @@ menu and the **EasyPDM document panel** in the Task Pane.
 | **Download** | Runs the Download macro (`EasyPDMDownload.swp`, `main`). |
 | **Folder** | Chooses, with the system folder browser, the folder downloaded and uploaded files go to; Upload and Download then use it without asking. |
 | **Lock** | Locks the active document's item for editing, or releases your lock: pressed while you hold the lock, greyed out for a released item or someone else's lock. |
-| **Report** | Opens the active document's item in the browser with EasyPDM's *Report a problem* form on it. Needs the EasyPDM release after 26.12.17; an older server shows just the item. |
+| **Report** | Opens the active document's item in the browser with EasyPDM's *Report a problem* form on it. Needs EasyPDM 26.12.18; an older server shows just the item. |
 | **Log in/out** | Logs in (the Upload macro's `LoginInBrowser`, approved in the browser) or out (`Logout`); pressed while you are signed in. |
 | **Panel** | Opens the document panel. |
 
