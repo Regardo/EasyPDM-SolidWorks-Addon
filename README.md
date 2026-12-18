@@ -13,7 +13,7 @@ an **EasyPDM tab** in the CommandManager with a document panel, the **Upload and
 it runs, and the **EasyPDM drawing sheet** whose title block fills itself in. Tested on
 SOLIDWORKS 2024 SP5 and 2026.
 
-![The EasyPDM tab in SOLIDWORKS: Upload, Download, Folder, Lock and Log in/out](docs/images/ribbon.png)
+![The EasyPDM tab in SOLIDWORKS: Upload, Download, Folder, Lock, Report and Log in/out](docs/images/ribbon.png)
 
 ![A part with the EasyPDM document panel in the Task Pane](docs/images/panel-part.png)
 

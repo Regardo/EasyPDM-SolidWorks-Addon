@@ -13,7 +13,7 @@ eigenen Server: eine **EasyPDM-Registerkarte** im CommandManager mit Dokumentber
 **Makros Upload und Download**, die sie ausführt, und das **EasyPDM-Zeichnungsblatt**, dessen
 Schriftfeld sich selbst ausfüllt. Getestet mit SOLIDWORKS 2024 SP5 und 2026.
 
-![Die EasyPDM-Registerkarte in SOLIDWORKS: Upload, Download, Folder, Lock und Log in/out](docs/images/ribbon.png)
+![Die EasyPDM-Registerkarte in SOLIDWORKS: Upload, Download, Folder, Lock, Report und Log in/out](docs/images/ribbon.png)
 
 ![Ein Teil mit dem EasyPDM-Dokumentbereich im Aufgabenbereich](docs/images/panel-part.png)
 

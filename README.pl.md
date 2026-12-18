@@ -13,7 +13,7 @@ serwerze: **zakładka EasyPDM** w CommandManagerze z panelem dokumentu, **makra 
 które uruchamia, oraz **arkusz rysunkowy EasyPDM** z tabelką, która wypełnia się sama.
 Sprawdzone na SOLIDWORKS 2024 SP5 i 2026.
 
-![Zakładka EasyPDM w SOLIDWORKS: Upload, Download, Folder, Lock i Log in/out](docs/images/ribbon.png)
+![Zakładka EasyPDM w SOLIDWORKS: Upload, Download, Folder, Lock, Report i Log in/out](docs/images/ribbon.png)
 
 ![Część z panelem dokumentu EasyPDM w panelu zadań](docs/images/panel-part.png)
 
