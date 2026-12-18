@@ -40,6 +40,7 @@ Aktualisieren: SOLIDWORKS schließen, das neue Zip über die alten Dateien entpa
 | **Download** | Ein Element im Browser wählen und öffnen, mit allen Komponenten einer Baugruppe |
 | **Folder** | Wählt einmal den Ordner für heruntergeladene und hochgeladene Dateien — [The folder](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki/Upload-and-Download#the-folder) |
 | **Lock** | Sperrt das Element, das Sie ändern, oder gibt Ihre Sperre frei |
+| **Report** | Öffnet das Element des aktiven Dokuments im Browser mit dem Formular *Problem melden* |
 | **Log in/out** | Anmeldung, im Browser bestätigt — [Signing in](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki/Signing-in) |
 | **Dokumentbereich** | Das Element des offenen Dokuments und veraltete Komponenten einer Baugruppe — [Document panel](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki/Document-panel) |
 | **Zeichnungsblatt** | A3, A2 und A1 mit Schriftfeld, Bearbeitungen, Revisionen und Stückliste aus EasyPDM — [Zeichnungsblatt](#zeichnungsblatt-mit-schriftfeld) |

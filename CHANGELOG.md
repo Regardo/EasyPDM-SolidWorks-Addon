@@ -6,6 +6,9 @@ and the drawing sheet were released with EasyPDM itself; see the
 
 ## [Unreleased]
 
+### Added
+- **Report a problem.** The EasyPDM tab and the document panel have a new **Report** button: it opens the active document's item in the browser with EasyPDM's report form on it, where you say what is wrong and add a photo or a file. Needs the EasyPDM release after 26.12.17; an older server shows just the item. Only the add-in changed, the macros did not.
+
 ## [26.12.18]
 
 **In short:** a Folder button chooses once where downloaded and uploaded files go, and downloads can no longer be written outside that folder.

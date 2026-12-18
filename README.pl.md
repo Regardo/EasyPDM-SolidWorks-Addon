@@ -38,6 +38,7 @@ jeszcze raz. Więcej w [Installation](https://github.com/pawelcel/EasyPDM-SolidW
 | **Download** | Wybór pozycji w przeglądarce i otwarcie jej, ze wszystkimi komponentami złożenia |
 | **Folder** | Raz wybrany folder na pobierane i wysyłane pliki — [The folder](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki/Upload-and-Download#the-folder) |
 | **Lock** | Blokuje pozycję, którą zmieniasz, albo zwalnia Twoją blokadę |
+| **Report** | Otwiera w przeglądarce element aktywnego dokumentu z formularzem *Zgłoś problem* |
 | **Log in/out** | Logowanie zatwierdzane w przeglądarce — [Signing in](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki/Signing-in) |
 | **Panel dokumentu** | Pozycja otwartego dokumentu i nieaktualne komponenty złożenia — [Document panel](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki/Document-panel) |
 | **Arkusz rysunkowy** | A3, A2 i A1 z tabelką, obróbkami, rewizjami i listą części wypełnianymi z EasyPDM — [arkusz](#arkusz-rysunkowy-z-tabelką) |

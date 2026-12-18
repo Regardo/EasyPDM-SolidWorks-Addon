@@ -39,6 +39,7 @@ on the wiki, and in [`Addin/README.md`](Addin/README.md).
 | **Download** | Picks an item in the browser and opens it, with all of an assembly's components |
 | **Folder** | Chooses once where downloaded and uploaded files go — [The folder](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki/Upload-and-Download#the-folder) |
 | **Lock** | Locks the item you are changing, or releases your lock |
+| **Report** | Opens the active document's item in the browser with EasyPDM's *Report a problem* form on it |
 | **Log in/out** | Signs in by approving it in the browser — [Signing in](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki/Signing-in) |
 | **Document panel** | The open document's item, and which components of an assembly are outdated — [Document panel](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki/Document-panel) |
 | **Drawing sheet** | A3, A2 and A1 with a title block, processes, revisions and a parts list filled in from EasyPDM — [Drawing sheets](#drawing-sheet-with-the-title-block) |

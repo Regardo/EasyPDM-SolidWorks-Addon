@@ -25,7 +25,7 @@ namespace EasyPDM.SolidWorksAddin
         private readonly Label _statusLine = new Label();
         private readonly Dictionary<string, Label> _fields = new Dictionary<string, Label>();
         private readonly Label _message = new Label();
-        private readonly Button _refresh, _open, _lock, _upload, _account;
+        private readonly Button _refresh, _open, _lock, _report, _upload, _account;
         private readonly Label _summary = new Label();
         private readonly TreeView _tree = new TreeView();
         private readonly ToolTip _tips = new ToolTip();
@@ -72,6 +72,7 @@ namespace EasyPDM.SolidWorksAddin
             _refresh = AddButton(buttons, T("Refresh"), (s, e) => Refresh(force: true));
             _open = AddButton(buttons, T("Open in browser"), (s, e) => OpenInBrowser());
             _lock = AddButton(buttons, T("Lock for editing"), (s, e) => { _addin.ToggleLock(); Refresh(force: true); });
+            _report = AddButton(buttons, T("Report"), (s, e) => _addin.OnReport());
             _upload = AddButton(buttons, "Upload", (s, e) => _addin.OnUpload());
             _account = AddButton(buttons, T("Log in"), (s, e) => _addin.OnAccount());
             layout.Controls.Add(buttons);
@@ -238,6 +239,7 @@ namespace EasyPDM.SolidWorksAddin
             }
             _message.Text = message;
             _open.Enabled = item != null;
+            _report.Enabled = item != null;
             var choice = EasyPdmAddin.LockChoice(item);
             _lock.Text = T(choice.Action == "release" || (choice.Action == null && Api.Bool(item, "ownerLocked")) ? "Release lock" : "Lock for editing");
             _lock.Enabled = choice.Action != null;

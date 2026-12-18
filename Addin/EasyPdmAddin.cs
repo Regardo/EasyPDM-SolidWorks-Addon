@@ -52,6 +52,7 @@ namespace EasyPDM.SolidWorksAddin
             ("Download", "Download an item from EasyPDM with its components", nameof(OnDownload), "", "D", Color.FromArgb(21, 128, 61)),
             ("Folder", "Choose the folder for downloaded and uploaded files", nameof(OnFolder), "", "F", Color.FromArgb(161, 98, 7)),
             ("Lock", "Lock the active document's item for editing, or release your lock", nameof(OnLock), nameof(OnLockEnable), "L", Color.FromArgb(180, 83, 9)),
+            ("Report", "Report a problem with the active document's item, in the browser", nameof(OnReport), nameof(OnDocumentEnable), "!", Color.FromArgb(190, 18, 60)),
             ("Log in/out", "Log in to EasyPDM (approved in the browser), or log out", nameof(OnAccount), nameof(OnAccountEnable), "A", Color.FromArgb(71, 85, 105)),
             ("Panel", "Show the EasyPDM document panel", nameof(OnPanel), "", "P", Color.FromArgb(14, 116, 144)),
         };
@@ -312,6 +313,20 @@ namespace EasyPDM.SolidWorksAddin
         {
             ToggleLock();
             RefreshPanel();
+        }
+
+        /// Opens the active document's item in the browser with EasyPDM's "Report a problem" form
+        /// on it: the form is the server's, so it takes photos and files and looks the same from
+        /// every CAD program. A server without it shows just the item.
+        public void OnReport()
+        {
+            var model = ActiveModel;
+            if (model == null) { Tell(T("No document open.")); return; }
+            var itemId = Structure.Property(model, Structure.ItemIdProperty);
+            if (itemId == null) { Tell(T("This document is not in EasyPDM yet (upload it first).")); return; }
+            if (Settings.ServerUrl.Length == 0) { Tell(T("Not signed in")); return; }
+            try { System.Diagnostics.Process.Start(Settings.ServerUrl + "/?item=" + itemId + "&report=1"); }
+            catch (Exception e) { Tell(e.Message, swMessageBoxIcon_e.swMbStop); }
         }
 
         /// Picks the folder the macros download into and upload from, once, instead of their

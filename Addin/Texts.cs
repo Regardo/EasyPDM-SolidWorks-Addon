@@ -12,6 +12,8 @@ namespace EasyPDM.SolidWorksAddin
         private static readonly Dictionary<string, string> Pl = new Dictionary<string, string>
         {
             ["Lock"] = "Blokada",
+            ["Report"] = "Zgłoś problem",
+            ["Report a problem with the active document's item, in the browser"] = "Zgłoś problem z elementem aktywnego dokumentu, w przeglądarce",
             ["Log in/out"] = "Logowanie",
             ["Panel"] = "Panel",
             ["Folder"] = "Folder",
@@ -74,6 +76,8 @@ namespace EasyPDM.SolidWorksAddin
         private static readonly Dictionary<string, string> De = new Dictionary<string, string>
         {
             ["Lock"] = "Sperre",
+            ["Report"] = "Problem melden",
+            ["Report a problem with the active document's item, in the browser"] = "Ein Problem mit dem Element des aktiven Dokuments melden, im Browser",
             ["Log in/out"] = "Anmeldung",
             ["Panel"] = "Bereich",
             ["Folder"] = "Ordner",
