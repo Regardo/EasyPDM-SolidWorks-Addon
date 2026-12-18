@@ -8,7 +8,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>EasyPDM.SolidWorks.Addin</AssemblyName>
     <RootNamespace>EasyPDM.SolidWorksAddin</RootNamespace>
-    <Version>26.12.7</Version>
+    <Version>26.12.18</Version>
     <PlatformTarget>x64</PlatformTarget>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <ComVisible>false</ComVisible>

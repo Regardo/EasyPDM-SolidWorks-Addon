@@ -6,6 +6,12 @@ and the drawing sheet were released with EasyPDM itself; see the
 
 ## [Unreleased]
 
+## [26.12.18]
+
+**In short:** a Folder button chooses once where downloaded and uploaded files go, and downloads can no longer be written outside that folder.
+
+Update: unpack the new zip over the old add-in folder and run `install.cmd` again (SOLIDWORKS closed), then use the new `EasyPDMUpload.swp` and `EasyPDMDownload.swp` from the zip — both macros changed. Update the EasyPDM server to 26.12.17 too.
+
 ### Security
 - **Downloads stay in the download folder.** The Download macro joined the file name the server sent to the download folder as it came; a name with a path in it (`..\..\Desktop\x.sldprt`, `C:\x.sldprt`), stored by an older EasyPDM server, would have been written outside that folder. Only the name's last part is used now, without `:`; a name with nothing usable left is skipped with a message. Needs the new `EasyPDMDownload.swp`.
 
