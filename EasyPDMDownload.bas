@@ -464,9 +464,9 @@ End Function
 ' The folder downloaded and uploaded files go to: the one picked with the add-in's Folder
 ' button (or answered here before), used without asking each time. Asked only while none is
 ' set -- the first run, or a macro used without the add-in.
-Function TargetFolder(ByVal prompt As String, ByVal title As String) As String
-    TargetFolder = GetDownloadFolder()
-    If TargetFolder = "" Then TargetFolder = AskTargetFolder(prompt, title)
+Function FolderToUse(ByVal prompt As String, ByVal title As String) As String
+    FolderToUse = GetDownloadFolder()
+    If FolderToUse = "" Then FolderToUse = AskTargetFolder(prompt, title)
 End Function
 
 Function IsAbsoluteFolder(ByVal path As String) As Boolean
@@ -1811,7 +1811,7 @@ Sub main()
     End If
 
     Dim targetDir As String
-    targetDir = TargetFolder(T("PromptTargetFolder"), T("TitleDownloadFromPdm"))
+    targetDir = FolderToUse(T("PromptTargetFolder"), T("TitleDownloadFromPdm"))
     If targetDir = "" Then Exit Sub
 
     On Error GoTo Failed

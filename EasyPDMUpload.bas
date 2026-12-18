@@ -163,7 +163,7 @@ Private Const SW_CUSTOM_INFO_TEXT As Long = 30              ' swCustomInfoType_e
 Private Const SW_CUSTOM_PROPERTY_REPLACE As Long = 2        ' swCustomPropertyAddOption_e.swCustomPropertyReplaceValue
 ' Bumped by hand on every change and written into the first log line, so a log shows at once
 ' whether the latest macro was imported or an older copy ran (happened twice in testing).
-Private Const MACRO_REVISION As String = "2026-12-10.1"
+Private Const MACRO_REVISION As String = "2026-12-18.1"
 Private Const SW_SAVE_AS_SILENT As Long = 1                 ' swSaveAsOptions_e.swSaveAsOptions_Silent -- UNVERIFIED against a
                                                              ' live SolidWorks install, confirm on first real test (see
                                                              ' UploadStepAttachment).
@@ -684,9 +684,9 @@ End Function
 ' The folder downloaded and uploaded files go to: the one picked with the add-in's Folder
 ' button (or answered here before), used without asking each time. Asked only while none is
 ' set -- the first run, or a macro used without the add-in.
-Function TargetFolder(ByVal prompt As String, ByVal title As String) As String
-    TargetFolder = GetDownloadFolder()
-    If TargetFolder = "" Then TargetFolder = AskTargetFolder(prompt, title)
+Function FolderToUse(ByVal prompt As String, ByVal title As String) As String
+    FolderToUse = GetDownloadFolder()
+    If FolderToUse = "" Then FolderToUse = AskTargetFolder(prompt, title)
 End Function
 
 Function IsAbsoluteFolder(ByVal path As String) As Boolean
@@ -5038,7 +5038,7 @@ Function UploadPartOrAssemblyDoc(ByVal swModel As Object, ByVal filePath As Stri
     ' purpose, so uploaded and downloaded files land together by default, same as the
     ' FreeCAD macros.
     Dim targetFolder As String
-    targetFolder = TargetFolder(T("PromptTargetFolder"), T("TitleTargetFolder"))
+    targetFolder = FolderToUse(T("PromptTargetFolder"), T("TitleTargetFolder"))
     If targetFolder = "" Then
         LogLine "Target folder prompt cancelled -- done."
         Exit Function
