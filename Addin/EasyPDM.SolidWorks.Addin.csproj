@@ -27,6 +27,7 @@
     <Reference Include="System.Windows.Forms" />
     <!-- JavaScriptSerializer: JSON without shipping a library next to the add-in. -->
     <Reference Include="System.Web.Extensions" />
+    <Reference Include="Microsoft.VisualBasic" />
   </ItemGroup>
 
   <!-- PackageReference has no EmbedInteropTypes switch; set it on the resolved references. -->

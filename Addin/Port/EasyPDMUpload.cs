@@ -6,7 +6,8 @@
 // part 2, the STEP, the model picture and the 3D view sent with it; part 3, an item that is already
 // there (PushToExistingItem: in work, released with a new revision, under review); part 4, an
 // assembly and its components (ProcessAssemblyTree); part 5, a drawing (UploadDrawingForActiveDoc: the item
-// from the views or the file name, or asked in the browser; the PDF).
+// from the views or the file name, or asked in the browser; the PDF); part 6, the EasyPDM title block
+// (FillDrawingSheet: the sheet's properties, the balloons, the processes, revisions and parts list tables, the logo).
 // The procedures of the parts still to come stop with NotPortedYet; until all of them are done the add-in
 // runs Upload as the macro (Engine.UploadPortUnderWay).
 
@@ -42,6 +43,8 @@ namespace EasyPDM.SolidWorksAddin.Port
         private const int SW_CUSTOM_INFO_TEXT = 30;
         private const int SW_CUSTOM_PROPERTY_REPLACE = 2;
         private const int SW_SAVE_AS_SILENT = 1;
+        private const int SW_BALLOON_TEXT_CUSTOM = 0;        // swBalloonTextContent_e.swBalloonTextCustom
+        private const int SW_TABLE_ANCHOR_BOTTOM_RIGHT = 4;  // swBOMConfigurationAnchorType_e.swBOMConfigurationAnchor_BottomRight
         private const string MACRO_REVISION = "2026-12-20.1";
         private const string TOP_DOCUMENT_PROGRESS_KEY = "__top__";
         private const bool MESH_TEST_STL = false;
@@ -78,15 +81,26 @@ namespace EasyPDM.SolidWorksAddin.Port
         private static Exception NotPortedYet(string procedure) =>
             new NotSupportedException(procedure + " is not ported to C# yet: Upload needs the macros (Tools > EasyPDM > Use macros).");
 
-        // Part 6: FillDrawingSheet past its first check, on a drawing that uses the EasyPDM sheet.
-        private void FillDrawingSheetOnEasyPdmSheet() => throw NotPortedYet("FillDrawingSheet");
-
         // --- Helpers for what VBA does by itself -------------------------------------------------
 
         private static IEnumerable<object> Items(object array) => array as object[] ?? Enumerable.Empty<object>();
 
         /// Err.Number of an error the macro would have caught.
         private static int ErrNumber(Exception e) => e is MacroError m ? m.Number : e.HResult;
+
+        /// VBA's Err in a procedure under On Error Resume Next: a failed statement is skipped and its error
+        /// kept until cleared, for the procedure's own "If Err.Number <> 0" checks.
+        private sealed class VbaErr
+        {
+            public int Number;
+            public string Description = "";
+            public void Clear() { Number = 0; Description = ""; }
+            public void Do(Action statement)
+            {
+                try { statement(); }
+                catch (Exception e) { Number = ErrNumber(e); Description = e.Message; }
+            }
+        }
 
         /// obj.Exists(key) And Not IsNull(obj.Item(key)): the value, or null.
         private static object JsonValue(object obj, string key) =>
@@ -1917,14 +1931,691 @@ namespace EasyPDM.SolidWorksAddin.Port
             return easyPdm;
         }
 
-        private void FillDrawingSheet(ModelDoc2 swModel, string itemId)
+        /// JsonChild: obj(key) when it is an object or an array, else null.
+        private static object JsonChild(object obj, string key)
         {
-            if (!IsEasyPdmDrawing(swModel))
+            var v = JsonValue(obj, key);
+            return v is Dictionary<string, object> || v is object[] ? v : null;
+        }
+
+        private void SetDwgProp(CustomPropertyManager mgr, string name, string value)
+        {
+            var err = new VbaErr();
+            err.Do(() => mgr.Add3(name, SW_CUSTOM_INFO_TEXT, value, SW_CUSTOM_PROPERTY_REPLACE));
+            if (err.Number != 0) LogLine("Title block: property " + name + " failed: " + err.Description);
+        }
+
+        private static string LabelOf(object labels, string key, string english)
+        {
+            var v = JsonGetString(labels, key, "");
+            if (v == "") v = english;
+            return v.ToUpperInvariant();
+        }
+
+        // The processes and revisions tables, the parts list and the logo on the drawing's current sheet;
+        // each table's feature is named ("EasyPDM processes", ...) so the next upload deletes and rebuilds it.
+
+        private static string WrapForCell(string text, double widthMm, double sizeMm)
+        {
+            if (text.Trim(' ') == "") return "";
+            var maxChars = (int)Math.Floor(widthMm / (sizeMm * 0.55));
+            if (maxChars < 8) maxChars = 8;
+            var words = text.Split(' ');
+            string line = "", result = "";
+            foreach (var word in words)
             {
-                LogLine("Title block: not an EasyPDM sheet -- left as it is.");
+                if (line == "")
+                {
+                    line = word;
+                }
+                else if (line.Length + 1 + word.Length > maxChars)
+                {
+                    if (result != "") result += "\n";
+                    result += line;
+                    line = word;
+                }
+                else
+                {
+                    line = line + " " + word;
+                }
+            }
+            if (result != "") result += "\n";
+            return result + line;
+        }
+
+        private static string AddLines(string cell, string more)
+        {
+            if (more == "") return cell;
+            if (cell == "") return more;
+            return cell + "\n" + more;
+        }
+
+        private bool NameFeature(Feature feat, string newName)
+        {
+            var err = new VbaErr();
+            var named = false;
+            if (feat == null) return false;
+            err.Do(() => feat.Name = newName);
+            err.Do(() => named = feat.Name == newName);
+            err.Do(() => LogLine("Sheet objects: feature named \"" + feat.Name + "\"" + (named ? "" : " (wanted \"" + newName + "\")")));
+            return named;
+        }
+
+        private int DeleteFeaturesNamed(ModelDoc2 swModel, string featName)
+        {
+            var err = new VbaErr();
+            int deleted = 0, guard = 0;
+            Feature feat = null;
+            while (true)
+            {
+                feat = null;
+                err.Do(() => feat = (Feature)(object)((DrawingDoc)swModel).FeatureByName(featName));
+                if (feat == null) break;
+                err.Do(() => swModel.ClearSelection2(true));
+                bool? selected = null; // a failed condition goes on with the next statement, as in VBA
+                err.Do(() => selected = feat.Select2(false, 0));
+                if (selected == false) break;
+                err.Do(() => swModel.EditDelete());
+                deleted++;
+                guard++;
+                if (guard > 20) break;
+            }
+            err.Do(() => swModel.ClearSelection2(true));
+            LogLine("Sheet objects: deleted " + deleted + " feature(s) named \"" + featName + "\"");
+            return deleted;
+        }
+
+        private void DeleteEasyPdmSheetObjects(ModelDoc2 swModel)
+        {
+            DeleteFeaturesNamed(swModel, "EasyPDM processes");
+            DeleteFeaturesNamed(swModel, "EasyPDM revisions");
+            DeleteFeaturesNamed(swModel, "EasyPDM logo");
+            // The parts list of an assembly drawing, with its continuation columns.
+            DeleteFeaturesNamed(swModel, "EasyPDM parts list");
+            for (var col = 2; col <= 6; col++)
+                DeleteFeaturesNamed(swModel, "EasyPDM parts list " + col);
+        }
+
+        private TableAnnotation NewSheetTable(ModelDoc2 swModel, double x, double y, int anchorType, int rows, int cols, string title)
+        {
+            var err = new VbaErr();
+            TableAnnotation t = null;
+            err.Do(() => t = ((DrawingDoc)swModel).InsertTableAnnotation2(false, x, y, anchorType, "", rows, cols));
+            if (t == null || err.Number != 0)
+            {
+                LogLine("Sheet tables: InsertTableAnnotation2 failed for " + title + " (" + err.Description + ")");
+                return null;
+            }
+            err.Do(() => LogLine("Sheet tables: inserted " + title + ", " + t.RowCount + " rows x " + t.ColumnCount + " columns"));
+            err.Do(() => t.Title = title);
+            err.Do(() => t.TitleVisible = false);
+            // The table's own feature gets the same name, which is how a rerun finds it.
+            GeneralTableFeature gtf = null;
+            err.Do(() => gtf = t.GeneralTableFeature);
+            if (gtf == null)
+            {
+                LogLine("Sheet tables: no GeneralTableFeature for " + title + " (" + err.Description + ")");
+                err.Clear();
+            }
+            else
+            {
+                err.Do(() => NameFeature(gtf.GetFeature(), title));
+            }
+            TextFormat tf = null;
+            err.Do(() => tf = t.GetTextFormat());
+            err.Do(() => tf.CharHeight = 0.0026);
+            err.Do(() => t.SetTextFormat(false, tf));
+            if (err.Number != 0) LogLine("Sheet tables: formatting " + title + " error " + err.Number + ": " + err.Description);
+            err.Clear();
+            return t;
+        }
+
+        private void SetCell(TableAnnotation t, int r, int c, string text, bool bold = false)
+        {
+            var err = new VbaErr();
+            err.Do(() => t.Text[r, c] = text);
+            if (bold)
+            {
+                TextFormat tf = null;
+                err.Do(() => tf = t.GetTextFormat());
+                err.Do(() => tf.Bold = true);
+                err.Do(() => t.SetCellTextFormat(r, c, false, tf));
+            }
+            if (err.Number != 0)
+            {
+                LogLine("Sheet tables: cell " + r + "," + c + " error " + err.Number + ": " + err.Description);
+                err.Clear();
+            }
+        }
+
+        /// The sheet's scale (0.5 for 1:2): a picture's position and size are divided by it.
+        private static double SheetScale(Sheet sheet)
+        {
+            var err = new VbaErr();
+            double scale = 1;
+            object props = null;
+            err.Do(() => props = sheet.GetProperties2());
+            if (props is Array p)
+                err.Do(() =>
+                {
+                    double num = Convert.ToDouble(p.GetValue(2)), den = Convert.ToDouble(p.GetValue(3));
+                    if (num > 0 && den > 0) scale = num / den;
+                });
+            return scale;
+        }
+
+        private string DownloadLogo()
+        {
+            try
+            {
+                var http = HttpSend("GET", GetBaseUrl() + "/settings/company/logo", cookie: AuthCookieHeader());
+                LogLine("GET /settings/company/logo -> " + http.Status);
+                if (http.Status != 200) return "";
+                var ctype = (http.Headers["Content-Type"] ?? "").ToLowerInvariant();
+                var ext = ctype.Contains("png") ? ".png" : ".jpg";
+                var f = TempFolder() + "\\EasyPDM_logo" + ext;
+                File.WriteAllBytes(f, http.Body);
+                return f;
+            }
+            catch (Exception e)
+            {
+                LogLine("Logo: download failed (" + ErrNumber(e) + "): " + e.Message);
+                return "";
+            }
+        }
+
+        /// Lines in a table cell, at least one.
+        private static int CellLines(string cell) => Math.Max(1, cell.Split('\n').Length);
+
+        /// A row's height in metres, estimated from its lines at the tables' 2.6 mm lettering.
+        private static double EstRowHeight(int lines) => lines * 0.0026 * 1.5 + 0.0025;
+
+        /// A table's height in metres as SOLIDWORKS laid it out, or `estimate` when its rows cannot be read.
+        private double TableHeight(TableAnnotation t, double estimate)
+        {
+            var err = new VbaErr();
+            double total = 0;
+            var rowCount = 0;
+            err.Do(() => rowCount = t.RowCount);
+            for (var r = 0; r <= rowCount - 1; r++)
+            {
+                double rh = 0;
+                var row = r;
+                err.Do(() => rh = t.GetRowHeight(row));
+                if (err.Number != 0 || rh <= 0)
+                {
+                    err.Clear();
+                    LogLine("Sheet tables: row heights not readable, estimated " + (estimate * 1000).ToString("0.0", System.Globalization.CultureInfo.CurrentCulture) + " mm");
+                    return estimate;
+                }
+                total += rh;
+            }
+            return total;
+        }
+
+        private static bool IsFirstSheet(ModelDoc2 swModel)
+        {
+            var err = new VbaErr();
+            var first = true;
+            object names = null;
+            err.Do(() => names = ((DrawingDoc)swModel).GetSheetNames());
+            if (names is Array a)
+                err.Do(() => first = Convert.ToString(a.GetValue(a.GetLowerBound(0)), System.Globalization.CultureInfo.InvariantCulture)
+                    == ((Sheet)(object)((DrawingDoc)swModel).GetCurrentSheet()).GetName());
+            return first;
+        }
+
+        /// The parts list of an assembly drawing: number, drawing number (and its translations), maker /
+        /// standard, order numbers, quantity; on the processes table, continued in columns to the left.
+        private void BuildPartsList(ModelDoc2 swModel, object tb, double w, double h, double procTop, double firstTop)
+        {
+            var err = new VbaErr();
+            var bom = JsonChild(tb, "bom") as object[];
+            if (bom == null) return;
+            var n = bom.Length;
+            if (n == 0) return;
+            if (!IsFirstSheet(swModel))
+            {
+                LogLine("Parts list: not the first sheet -- left off.");
                 return;
             }
-            FillDrawingSheetOnEasyPdmSheet();
+
+            var labels = JsonChild(tb, "labels");
+            var cNo = new string[n + 1];
+            var cName = new string[n + 1];
+            var cQty = new string[n + 1];
+            var cMaker = new string[n + 1];
+            var cOrder = new string[n + 1];
+            var est = new double[n + 1];
+            for (var i = 1; i <= n; i++)
+            {
+                var ix = i;
+                err.Do(() =>
+                {
+                    var row = bom[ix - 1];
+                    cNo[ix] = JsonGetString(row, "position", ix.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    cQty[ix] = JsonGetString(row, "quantity", "");
+                    var cell = WrapForCell(JsonGetString(row, "drawingNumber", JsonGetString(row, "name", "")), 63, 2.6);
+                    if (JsonChild(row, "nameTranslations") is object[] trs)
+                    {
+                        foreach (var tr in trs)
+                        {
+                            if (JsonGetString(tr, "name", "") != "")
+                                cell = AddLines(cell, WrapForCell(JsonGetString(tr, "languageCode", "") + ": " + JsonGetString(tr, "name", ""), 63, 2.6));
+                        }
+                    }
+                    cName[ix] = cell;
+                    // Manufacturer and standard, order numbers 1 and 2: each on a line of its own.
+                    cMaker[ix] = AddLines(WrapForCell(JsonGetString(row, "manufacturer", ""), 33, 2.6), WrapForCell(JsonGetString(row, "standard", ""), 33, 2.6));
+                    cOrder[ix] = AddLines(WrapForCell(JsonGetString(row, "orderNumber", ""), 27, 2.6), WrapForCell(JsonGetString(row, "orderNumber2", ""), 27, 2.6));
+                    var lines = CellLines(cell);
+                    if (CellLines(cMaker[ix]) > lines) lines = CellLines(cMaker[ix]);
+                    if (CellLines(cOrder[ix]) > lines) lines = CellLines(cOrder[ix]);
+                    est[ix] = EstRowHeight(lines);
+                });
+            }
+
+            int first = 1, col = 0;
+            while (first <= n)
+            {
+                var room = col == 0 ? firstTop - procTop - EstRowHeight(1) : (h - 0.015) - procTop - EstRowHeight(1);
+                double used = 0;
+                var last = first;
+                while (last <= n)
+                {
+                    if (last > first && used + est[last] > room) break;
+                    used += est[last];
+                    last++;
+                }
+                last--;
+                var m = last - first + 1;
+                var title = "EasyPDM parts list";
+                if (col > 0) title = title + " " + (col + 1);
+                var t = NewSheetTable(swModel, w - 0.01 - col * 0.156, procTop, SW_TABLE_ANCHOR_BOTTOM_RIGHT, m + 1, 5, title);
+                if (t == null) return;
+                err.Do(() => t.SetColumnWidth(0, 0.01, 0));
+                err.Do(() => t.SetColumnWidth(1, 0.066, 0));
+                err.Do(() => t.SetColumnWidth(2, 0.036, 0));
+                err.Do(() => t.SetColumnWidth(3, 0.03, 0));
+                err.Do(() => t.SetColumnWidth(4, 0.014, 0));
+                // Rows top to bottom: the column's last item down to its first, then the header.
+                for (var j = 0; j <= m - 1; j++)
+                {
+                    var k = last - j;
+                    SetCell(t, j, 0, cNo[k]);
+                    SetCell(t, j, 1, cName[k]);
+                    SetCell(t, j, 2, cMaker[k]);
+                    SetCell(t, j, 3, cOrder[k]);
+                    SetCell(t, j, 4, cQty[k]);
+                }
+                SetCell(t, m, 0, LabelOf(labels, "bomNo", "No."), true);
+                SetCell(t, m, 1, LabelOf(labels, "bomDrawingNumber", "Drawing number"), true);
+                SetCell(t, m, 2, LabelOf(labels, "bomManufacturer", "Manufacturer / Standard"), true);
+                SetCell(t, m, 3, LabelOf(labels, "bomOrderNumber", "Order number"), true);
+                SetCell(t, m, 4, LabelOf(labels, "bomQuantity", "Qty"), true);
+                LogLine("Parts list: column " + (col + 1) + " with items " + first + ".." + last);
+                first = last + 1;
+                col++;
+                if (col > 5)
+                {
+                    LogLine("Parts list: more than six columns -- the rest left off.");
+                    break;
+                }
+            }
+            if (err.Number != 0) LogLine("Parts list: error " + err.Number + ": " + err.Description);
+        }
+
+        /// Every balloon on the drawing set to the parts list number of the component it is attached to,
+        /// through EditBalloonProperties2 on the selected balloon (SetBomBalloonText changes nothing). The
+        /// balloons are edited after the walk over the notes: the edit may replace a note and break GetNext.
+        private void NumberBalloons(ModelDoc2 swModel, object tb)
+        {
+            var err = new VbaErr();
+            var bom = JsonChild(tb, "bom") as object[];
+            if (bom == null) return;
+            if (bom.Length == 0) return;
+            var byItem = new Dictionary<string, string>();
+            foreach (var row in bom)
+                err.Do(() => byItem[JsonGetString(row, "itemId", "").ToLowerInvariant()] = JsonGetString(row, "position", ""));
+
+            // The macro's Dims: one each for the whole procedure, a failed Set keeps the value before.
+            object sheets = null;
+            Note note = null;
+            Annotation ann = null;
+            object ents = null;
+            Component2 comp = null, parent = null;
+            string itemId = "", num = "", why = "";
+            int done = 0, skipped = 0;
+            var jobs = new List<(Note Note, Annotation Ann, string Num, string View)>();
+            err.Do(() => sheets = ((DrawingDoc)swModel).GetViews());
+            if (!(sheets is object[] sheetList)) return;
+            foreach (var sheetViews in sheetList)
+            {
+                if (!(sheetViews is object[] views)) continue;
+                // Element 0 is the sheet itself; its own notes are not attached to a model.
+                for (var v = 1; v < views.Length; v++)
+                {
+                    var view = (View)views[v];
+                    err.Do(() => note = (Note)(object)view.GetFirstNote());
+                    while (note != null)
+                    {
+                        bool? isBalloon = null; // a failed condition goes on into the block, as in VBA
+                        err.Do(() => isBalloon = note.IsBomBalloon());
+                        if (isBalloon != false)
+                        {
+                            num = "";
+                            why = "";
+                            err.Do(() => ann = (Annotation)(object)note.GetAnnotation());
+                            ents = null;
+                            err.Do(() => ents = ann.GetAttachedEntities3());
+                            if (!(ents is object[] entList))
+                            {
+                                why = "no attached entities";
+                            }
+                            else
+                            {
+                                for (var e = 0; e < entList.Length; e++)
+                                {
+                                    var entity = entList[e];
+                                    comp = null;
+                                    err.Do(() => comp = (Component2)(object)((Entity)entity).GetComponent());
+                                    if (comp == null)
+                                    {
+                                        why = why + " entity " + e + ": no component (" + Microsoft.VisualBasic.Information.TypeName(entity) + ");";
+                                    }
+                                    else
+                                    {
+                                        while (true)
+                                        {
+                                            parent = null;
+                                            err.Do(() => parent = comp.GetParent());
+                                            if (parent == null) break;
+                                            comp = parent;
+                                        }
+                                        err.Do(() => itemId = GetLinkedItemIdOn((ModelDoc2)(object)comp.GetModelDoc2()).ToLowerInvariant());
+                                        if (byItem.ContainsKey(itemId))
+                                            num = byItem[itemId];
+                                        else
+                                            err.Do(() => why = why + " component \"" + comp.Name2 + "\" item id \"" + itemId + "\" not on the list;");
+                                    }
+                                    if (num != "") break;
+                                }
+                            }
+                            err.Clear();
+                            if (num == "")
+                            {
+                                err.Do(() => LogLine("Balloon \"" + note.GetText() + "\" in view \"" + view.Name + "\": kept (" + why.Trim(' ') + ")"));
+                                skipped++;
+                            }
+                            else
+                            {
+                                var jobNote = note;
+                                var jobAnn = ann;
+                                var jobNum = num;
+                                err.Do(() => jobs.Add((jobNote, jobAnn, jobNum, view.Name)));
+                            }
+                        }
+                        var current = note;
+                        err.Do(() => note = (Note)(object)current.GetNext());
+                    }
+                }
+            }
+
+            foreach (var job in jobs)
+            {
+                note = job.Note;
+                ann = job.Ann;
+                num = job.Num;
+                var was = "";
+                err.Do(() => was = note.GetText());
+                err.Clear();
+                err.Do(() => swModel.ClearSelection2(true));
+                object edited = null;
+                var how = "";
+                bool? selected = null; // a failed condition goes on into the Then part, as in VBA
+                err.Do(() => selected = ann.Select3(false, null));
+                if (selected != false)
+                {
+                    how = "Select3";
+                }
+                else
+                {
+                    // The same balloon by name, the way a recorded macro selects it.
+                    err.Clear();
+                    var byId = false;
+                    err.Do(() => byId = swModel.Extension.SelectByID2(ann.GetName() + "@" + job.View, "NOTE", 0, 0, 0, false, 0, null, 0));
+                    if (byId) how = "SelectByID2";
+                }
+                if (how != "")
+                {
+                    var text = num;
+                    err.Do(() => edited = swModel.Extension.EditBalloonProperties2(note.GetBalloonStyle(), note.GetBalloonSize(),
+                        SW_BALLOON_TEXT_CUSTOM, text, SW_BALLOON_TEXT_CUSTOM, "", 0, false, 0, "", 0));
+                }
+                if (how == "")
+                {
+                    err.Do(() => LogLine("Balloon \"" + was + "\" (" + ann.GetName() + ") in view \"" + job.View + "\": could not be selected (" + err.Description + ")"));
+                    skipped++;
+                }
+                else if (edited == null)
+                {
+                    err.Do(() => LogLine("Balloon \"" + was + "\" in view \"" + job.View + "\": selected (" + how + ", " + ((SelectionMgr)(object)swModel.SelectionManager).GetSelectedObjectCount2(-1) + " selected) but EditBalloonProperties2 did not set " + num + " (" + err.Description + ")"));
+                    skipped++;
+                }
+                else
+                {
+                    LogLine("Balloon \"" + was + "\" in view \"" + job.View + "\": -> " + num);
+                    done++;
+                }
+                err.Clear();
+            }
+            err.Do(() => swModel.ClearSelection2(true));
+            err.Do(() => swModel.GraphicsRedraw2());
+            LogLine("Balloons: numbered from the parts list " + done + ", left as they were " + skipped);
+        }
+
+        private void BuildSheetTables(ModelDoc2 swModel, object tb)
+        {
+            var err = new VbaErr();
+            var culture = System.Globalization.CultureInfo.CurrentCulture; // Format and CStr follow the locale
+            Sheet sheet = null;
+            double w = 0, h = 0;
+            err.Do(() => sheet = (Sheet)(object)((DrawingDoc)swModel).GetCurrentSheet());
+            err.Do(() => sheet.GetSize(ref w, ref h));
+            var scl = SheetScale(sheet);
+            LogLine("Sheet tables: sheet " + (w * 1000).ToString("0", culture) + " x " + (h * 1000).ToString("0", culture) + " mm, scale " + scl.ToString(culture));
+            DeleteEasyPdmSheetObjects(swModel);
+
+            var labels = JsonChild(tb, "labels");
+
+            // --- processes: rows top to bottom are process N .. 1, then the header ---
+            var n = 0;
+            TableAnnotation t = null;
+            double procTop = 0.054, procEst = 0, firstTop = h - 0.015, revEst = 0;
+            var procs = JsonChild(tb, "processes") as object[];
+            if (procs != null) n = procs.Length;
+            if (n > 0)
+            {
+                // Anchor type 3 = bottom-left (swBOMConfigurationAnchor_BottomLeft).
+                t = NewSheetTable(swModel, w - 0.19, 0.054, 3, n + 1, 3, "EasyPDM processes");
+                if (t != null)
+                {
+                    procEst = EstRowHeight(1);
+                    var pt = t;
+                    err.Do(() => pt.SetColumnWidth(0, 0.01, 0));
+                    err.Do(() => pt.SetColumnWidth(1, 0.06, 0));
+                    err.Do(() => pt.SetColumnWidth(2, 0.11, 0));
+                    for (var r = 0; r <= n - 1; r++)
+                    {
+                        var k = n - r;
+                        var p = procs[k - 1];
+                        var names = WrapForCell(JsonGetString(p, "name", ""), 57, 2.6);
+                        var descs = WrapForCell(JsonGetString(p, "description", ""), 107, 2.6);
+                        var line = "";
+                        if (JsonChild(p, "translations") is object[] trs)
+                        {
+                            foreach (var tr in trs)
+                            {
+                                if (JsonGetString(tr, "name", "") != "")
+                                {
+                                    if (line != "") line = line + " \u00B7 ";
+                                    line = line + JsonGetString(tr, "languageCode", "") + ": " + JsonGetString(tr, "name", "");
+                                }
+                                if (JsonGetString(tr, "description", "") != "")
+                                    descs = AddLines(descs, WrapForCell(JsonGetString(tr, "languageCode", "") + ": " + JsonGetString(tr, "description", ""), 107, 2.6));
+                            }
+                        }
+                        names = AddLines(names, WrapForCell(line, 57, 2.6));
+                        if (CellLines(names) > CellLines(descs)) procEst += EstRowHeight(CellLines(names)); else procEst += EstRowHeight(CellLines(descs));
+                        SetCell(t, r, 0, k.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        SetCell(t, r, 1, names);
+                        SetCell(t, r, 2, descs);
+                    }
+                    SetCell(t, n, 0, LabelOf(labels, "processNo", "No."), true);
+                    SetCell(t, n, 1, LabelOf(labels, "process", "Process"), true);
+                    SetCell(t, n, 2, LabelOf(labels, "processDescription", "Description"), true);
+                    procTop = 0.054 + TableHeight(t, procEst);
+                }
+            }
+
+            // --- revisions: header on top, then B, C, ... ---
+            var revs = JsonChild(tb, "revisions") as object[];
+            n = 0;
+            if (revs != null) n = revs.Length;
+            if (n > 0)
+            {
+                // Anchor type 2 = top-right (swBOMConfigurationAnchor_TopRight).
+                t = NewSheetTable(swModel, w - 0.01, h - 0.01, 2, n + 1, 4, "EasyPDM revisions");
+                if (t != null)
+                {
+                    var rt = t;
+                    err.Do(() => rt.SetColumnWidth(0, 0.012, 0));
+                    err.Do(() => rt.SetColumnWidth(1, 0.022, 0));
+                    err.Do(() => rt.SetColumnWidth(2, 0.1, 0));
+                    err.Do(() => rt.SetColumnWidth(3, 0.026, 0));
+                    SetCell(t, 0, 0, LabelOf(labels, "revisionLetter", "Rev."), true);
+                    SetCell(t, 0, 1, LabelOf(labels, "revisionDate", "Date"), true);
+                    SetCell(t, 0, 2, LabelOf(labels, "revisionDescription", "Change description"), true);
+                    SetCell(t, 0, 3, LabelOf(labels, "revisionBy", "By"), true);
+                    for (var r = 1; r <= n; r++)
+                    {
+                        var rv = revs[r - 1];
+                        var at = JsonGetString(rv, "at", "");
+                        SetCell(t, r, 0, JsonGetString(rv, "revisionLabel", ""));
+                        SetCell(t, r, 1, at.Length > 10 ? at.Substring(0, 10) : at);
+                        SetCell(t, r, 2, WrapForCell(JsonGetString(rv, "description", ""), 97, 2.6));
+                        SetCell(t, r, 3, WrapForCell(JsonGetString(rv, "by", ""), 23, 2.6));
+                        revEst += EstRowHeight(CellLines(WrapForCell(JsonGetString(rv, "description", ""), 97, 2.6)));
+                    }
+                    firstTop = h - 0.01 - TableHeight(t, revEst + EstRowHeight(1)) - 0.005;
+                }
+            }
+
+            // --- parts list of an assembly, on the processes table ---
+            BuildPartsList(swModel, tb, w, h, procTop, firstTop);
+
+            // --- logo in the 17 mm square at the right end of the NAME row ---
+            var company = JsonChild(tb, "company");
+            var hasLogo = false;
+            var hasLogoValue = JsonValue(company, "hasLogo");
+            if (hasLogoValue != null) err.Do(() => hasLogo = CBool(hasLogoValue));
+            if (hasLogo)
+            {
+                var logoFile = DownloadLogo();
+                if (logoFile != "")
+                {
+                    SketchPicture pic = null;
+                    err.Do(() => pic = swModel.SketchManager.InsertSketchPicture(logoFile));
+                    if (pic == null)
+                    {
+                        LogLine("Logo: InsertSketchPicture failed (" + err.Description + ")");
+                    }
+                    else
+                    {
+                        err.Do(() => pic.SetSize(0.014 / scl, 0.014 / scl, true));
+                        err.Do(() => pic.SetOrigin((w - 0.0255) / scl, 0.0275 / scl));
+                        err.Do(() => NameFeature(pic.GetFeature(), "EasyPDM logo"));
+                        LogLine("Logo: inserted from " + logoFile);
+                    }
+                    err.Do(() => File.Delete(logoFile));
+                }
+            }
+            if (err.Number != 0) LogLine("Sheet tables: error " + err.Number + ": " + err.Description);
+        }
+
+        /// The EasyPDM sheet's title block from GET /items/{id}/title-block, as custom properties its notes
+        /// show, then the balloons and the tables. Any other sheet is left alone; a failure is only logged.
+        private void FillDrawingSheet(ModelDoc2 swModel, string itemId)
+        {
+            try
+            {
+                if (!IsEasyPdmDrawing(swModel))
+                {
+                    LogLine("Title block: not an EasyPDM sheet -- left as it is.");
+                    return;
+                }
+
+                var tb = ApiGet("/items/" + itemId + "/title-block");
+                if (tb == null) return;
+
+                var mgr = swModel.Extension.CustomPropertyManager[""];
+                var labels = JsonChild(tb, "labels");
+
+                SetDwgProp(mgr, "pdm_label_drawn_by", LabelOf(labels, "drawnBy", "Drawn by"));
+                SetDwgProp(mgr, "pdm_label_drawn_date", LabelOf(labels, "date", "Date"));
+                SetDwgProp(mgr, "pdm_label_approved_by", LabelOf(labels, "approvedBy", "Approved by"));
+                SetDwgProp(mgr, "pdm_label_approved_date", LabelOf(labels, "date", "Date"));
+                SetDwgProp(mgr, "pdm_label_material", LabelOf(labels, "material", "Material"));
+                SetDwgProp(mgr, "pdm_label_scale", LabelOf(labels, "scale", "Scale"));
+                SetDwgProp(mgr, "pdm_label_sheet", LabelOf(labels, "sheet", "Sheet"));
+                SetDwgProp(mgr, "pdm_label_mass", LabelOf(labels, "mass", "Mass"));
+                SetDwgProp(mgr, "pdm_label_company", LabelOf(labels, "company", "Company"));
+                SetDwgProp(mgr, "pdm_label_name", LabelOf(labels, "name", "Name"));
+                SetDwgProp(mgr, "pdm_label_drawing_number", LabelOf(labels, "drawingNumber", "Drawing number"));
+                SetDwgProp(mgr, "pdm_label_revision", LabelOf(labels, "revision", "Revision"));
+                SetDwgProp(mgr, "pdm_label_format", LabelOf(labels, "format", "Format"));
+
+                // DRAWN BY stays empty: the server writes it into the PDF when the revision goes for review.
+                SetDwgProp(mgr, "pdm_drawn_by", "");
+                SetDwgProp(mgr, "pdm_drawn_date", "");
+                var who = JsonChild(tb, "approvedBy");
+                SetDwgProp(mgr, "pdm_approved_by", JsonGetString(who, "name", ""));
+                var at = JsonGetString(who, "at", "");
+                SetDwgProp(mgr, "pdm_approved_date", at.Length > 10 ? at.Substring(0, 10) : at);
+
+                SetDwgProp(mgr, "pdm_material", JsonGetString(tb, "material", ""));
+                var mass = JsonGetString(tb, "mass", "");
+                if (mass != "") mass = mass + " kg";
+                SetDwgProp(mgr, "pdm_mass", mass);
+                var company = JsonChild(tb, "company");
+                SetDwgProp(mgr, "pdm_company", JsonGetString(company, "name", ""));
+                SetDwgProp(mgr, "pdm_name", JsonGetString(tb, "name", ""));
+                SetDwgProp(mgr, "pdm_drawing_number", JsonGetString(tb, "drawingNumber", ""));
+                SetDwgProp(mgr, "pdm_revision", JsonGetString(tb, "revisionLabel", ""));
+
+                // "EN: Cube - DE: Wuerfel" joined with a middle dot.
+                var joined = "";
+                if (JsonChild(tb, "nameTranslations") is object[] translations)
+                {
+                    foreach (var tr in translations)
+                    {
+                        if (joined != "") joined = joined + " \u00B7 ";
+                        joined = joined + JsonGetString(tr, "languageCode", "") + ": " + JsonGetString(tr, "name", "");
+                    }
+                }
+                SetDwgProp(mgr, "pdm_name_translations", joined);
+
+                // Balloons before the tables and the logo: after InsertSketchPicture a view's annotations may
+                // not be selectable, and the balloons are edited through the selection.
+                NumberBalloons(swModel, tb);
+                BuildSheetTables(swModel, tb);
+                swModel.ForceRebuild3(false);
+                LogLine("Title block: filled from EasyPDM for item " + itemId + ".");
+            }
+            catch (Exception e)
+            {
+                LogLine("Title block: could not fill it (" + ErrNumber(e) + "): " + e.Message);
+            }
         }
 
         /// The tail of every drawing path: the item must be a part or an assembly; the drawing sent with
