@@ -4,7 +4,8 @@
 // (LoginInBrowser, Logout); part 1, main with a part or an assembly that is not linked yet: the
 // browser's new item, the file saved under the PDM name and sent (RenameAndUpload), the progress list;
 // part 2, the STEP, the model picture and the 3D view sent with it; part 3, an item that is already
-// there (PushToExistingItem: in work, released with a new revision, under review).
+// there (PushToExistingItem: in work, released with a new revision, under review); part 4, an
+// assembly and its components (ProcessAssemblyTree).
 // The procedures of the parts still to come stop with NotPortedYet; until all of them are done the add-in
 // runs Upload as the macro (Engine.UploadPortUnderWay).
 
@@ -61,9 +62,7 @@ namespace EasyPDM.SolidWorksAddin.Port
         private bool gLockedShown;
         private bool gMeshRefused;
         private bool gStlRefused;
-#pragma warning disable CS0414 // reset by UploadPartOrAssemblyDoc as in the macro; read by part 4, not ported yet
         private bool gTopPresetPdf;
-#pragma warning restore CS0414
 
         private static readonly Random Rnd = new Random();
 
@@ -78,8 +77,6 @@ namespace EasyPDM.SolidWorksAddin.Port
         private static Exception NotPortedYet(string procedure) =>
             new NotSupportedException(procedure + " is not ported to C# yet: Upload needs the macros (Tools > EasyPDM > Use macros).");
 
-        // Part 4.
-        private bool ProcessAssemblyTree(ModelDoc2 topModel, List<(string ChildId, int Qty, bool Created)> edgesForTop, string targetFolder, List<string> lockedComponents) => throw NotPortedYet("ProcessAssemblyTree");
         // Part 5.
         private void UploadDrawingForActiveDoc(ModelDoc2 swModel, string filePath) => throw NotPortedYet("UploadDrawingForActiveDoc");
         private void UploadPdfAttachment(ModelDoc2 swModel, string itemId, int itemNumber, string name, int revision) => throw NotPortedYet("UploadPdfAttachment");
@@ -871,6 +868,478 @@ namespace EasyPDM.SolidWorksAddin.Port
                 ["revision"] = revision,
                 ["revisionLabel"] = revisionLabelStr,
             };
+        }
+
+        // --- Part 4: an assembly and its components ---------------------------------------------------
+
+        /// One parent-child relation of the CAD tree: the child appears qty times directly under the parent.
+        private sealed class TreeEdge
+        {
+            public string Parent, Child;
+            public int Qty;
+        }
+
+        /// The component tree below an assembly, leaves first (DiscoverComponentTree's dictionary).
+        private sealed class ComponentTree
+        {
+            public readonly List<string> Order = new List<string>();
+            public readonly Dictionary<string, ModelDoc2> Models = new Dictionary<string, ModelDoc2>(StringComparer.Ordinal);
+            public readonly List<TreeEdge> Edges = new List<TreeEdge>();
+            public readonly List<string> UnsavedComponentNames = new List<string>();
+        }
+
+        private static string LeafOf(string path) => path.Substring(path.LastIndexOf('\\') + 1);
+
+        /// The direct children of parentModel, then recursively theirs; a path is added to the order only
+        /// after its own children, which makes the order leaves first. Identical siblings count as one
+        /// relation with their quantity; components without a model or a file of their own are skipped.
+        private void VisitAssemblyComponents(ModelDoc2 parentModel, string parentPath, ComponentTree tree, HashSet<string> visited)
+        {
+            if (parentModel == null) return;
+            if (parentModel.GetType() != SW_DOC_ASSEMBLY) return;
+
+            var comps = ((AssemblyDoc)parentModel).GetComponents(true) as object[];
+
+            if (comps == null)
+                LogLine("VisitAssemblyComponents: GetComponents(True) on \"" + parentPath + "\" returned Empty (no top-level components).");
+            else
+                LogLine("VisitAssemblyComponents: GetComponents(True) on \"" + parentPath + "\" returned " + comps.Length + " component(s).");
+
+            // Scripting.Dictionary: keys in the order they were added.
+            var qtyKeys = new List<string>();
+            var qtyByPath = new Dictionary<string, int>(StringComparer.Ordinal);
+            var modelByPath = new Dictionary<string, ModelDoc2>(StringComparer.Ordinal);
+
+            if (comps != null)
+            {
+                for (int i = 0; i < comps.Length; i++)
+                {
+                    var comp = comps[i] as Component2;
+                    if (comp == null)
+                    {
+                        LogLine("Skipping Nothing entry at index " + i + " in GetComponents(True) result.");
+                        continue;
+                    }
+
+                    var childModel = comp.GetModelDoc2() as ModelDoc2;
+                    if (childModel == null)
+                    {
+                        try
+                        {
+                            var suppState = comp.GetSuppression2();
+                            LogLine("Skipping component with no resolvable document: " + comp.Name2 + " (GetSuppression2 = " + suppState + ")");
+                        }
+                        catch (Exception e)
+                        {
+                            LogLine("Skipping component with no resolvable document: " + comp.Name2 + " (GetSuppression2 failed: " + e.Message + ")");
+                        }
+                        continue;
+                    }
+
+                    var childPath = childModel.GetPathName() ?? "";
+                    if (childPath == "")
+                    {
+                        LogLine("Skipping component with no file on disk (virtual/embedded): " + comp.Name2);
+                        tree.UnsavedComponentNames.Add(comp.Name2);
+                        continue;
+                    }
+
+                    if (qtyByPath.ContainsKey(childPath))
+                    {
+                        qtyByPath[childPath] = qtyByPath[childPath] + 1;
+                    }
+                    else
+                    {
+                        qtyKeys.Add(childPath);
+                        qtyByPath.Add(childPath, 1);
+                        modelByPath[childPath] = childModel;
+                    }
+                }
+            }
+
+            foreach (var pathKey in qtyKeys)
+            {
+                var childModel2 = modelByPath[pathKey];
+
+                if (!visited.Contains(pathKey))
+                {
+                    visited.Add(pathKey);
+                    VisitAssemblyComponents(childModel2, pathKey, tree, visited);
+                    if (!tree.Models.ContainsKey(pathKey))
+                    {
+                        tree.Models[pathKey] = childModel2;
+                        tree.Order.Add(pathKey);
+                    }
+                }
+
+                tree.Edges.Add(new TreeEdge { Parent = parentPath, Child = pathKey, Qty = qtyByPath[pathKey] });
+            }
+        }
+
+        private ComponentTree DiscoverComponentTree(ModelDoc2 topModel)
+        {
+            var tree = new ComponentTree();
+            var topPath = topModel.GetPathName() ?? "";
+            var visited = new HashSet<string>(StringComparer.Ordinal) { topPath };
+            VisitAssemblyComponents(topModel, topPath, tree, visited);
+            return tree;
+        }
+
+        private string StatusLabel(string status)
+        {
+            switch (status)
+            {
+                case "sprawdzany": return T("StatusLabelSprawdzany");
+                case "wydany": return T("StatusLabelWydany");
+                default: return status;
+            }
+        }
+
+        /// The list for "Assembly detected" as an indented tree: the assembly, under it its parts and
+        /// sub-assemblies, a level deeper each; a part used in several places stands under each of them.
+        /// A component no relation leads to goes last on the first level. lineByPath: path -> its line.
+        private static string TreeSummaryText(string topPath, List<string> order, List<TreeEdge> edges, Dictionary<string, string> lineByPath)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal) { topPath };
+            var ancestors = new HashSet<string>(StringComparer.Ordinal) { topPath };
+            var acc = new StringBuilder("- " + LeafOf(topPath) + "\r\n");
+            AppendTreeSummaryChildren(topPath, 1, edges, lineByPath, seen, ancestors, acc);
+            foreach (var p in order)
+            {
+                if (seen.Contains(p)) continue;
+                seen.Add(p);
+                acc.Append("    - " + lineByPath[p] + "\r\n");
+            }
+            return acc.ToString();
+        }
+
+        private static void AppendTreeSummaryChildren(string parentPath, int depth, List<TreeEdge> edges,
+            Dictionary<string, string> lineByPath, HashSet<string> seen, HashSet<string> ancestors, StringBuilder acc)
+        {
+            foreach (var e in edges)
+            {
+                if (e.Parent != parentPath) continue;
+                var childPath = e.Child;
+                if (ancestors.Contains(childPath)) continue; // a file is never its own ancestor: no cycles
+                seen.Add(childPath);
+                var entryText = lineByPath.TryGetValue(childPath, out var line) ? line : LeafOf(childPath);
+                if (e.Qty > 1) entryText += " x" + e.Qty;
+                acc.Append(new string(' ', depth * 4) + "- " + entryText + "\r\n");
+                ancestors.Add(childPath);
+                AppendTreeSummaryChildren(childPath, depth + 1, edges, lineByPath, seen, ancestors, acc);
+                ancestors.Remove(childPath);
+            }
+        }
+
+        /// The assembly's components, leaves first, before the assembly itself: on consent each one not in
+        /// EasyPDM yet goes through the browser (one at a time, the run's open tab taking the forms), the
+        /// ones in work are updated, and the relations whose parent already has an item are attached.
+        /// True when cancelled. edgesForTop gets (child id, quantity, created now) of the relations under the
+        /// assembly itself, attached once it has an item; lockedComponents a line for each linked component
+        /// under review or released, which is never sent.
+        private bool ProcessAssemblyTree(ModelDoc2 topModel, List<(string ChildId, int Qty, bool Created)> edgesForTop, string targetFolder, List<string> lockedComponents)
+        {
+            if (topModel.GetType() != SW_DOC_ASSEMBLY) return false;
+
+            // Lightweight components have no model to inspect: resolved first, the whole tree.
+            try
+            {
+                var resolvedOk = Convert.ToBoolean(((AssemblyDoc)topModel).ResolveAllLightWeightComponents(true));
+                LogLine("ResolveAllLightWeightComponents returned " + resolvedOk);
+            }
+            catch (Exception e)
+            {
+                LogLine("ResolveAllLightWeightComponents failed (" + ErrNumber(e) + "): " + e.Message);
+            }
+
+            var tree = DiscoverComponentTree(topModel);
+
+            // Components with no file of their own are left out: said once.
+            var unsavedComponentNames = tree.UnsavedComponentNames;
+            if (unsavedComponentNames.Count > 0)
+            {
+                var unsavedList = "";
+                foreach (var unsavedName in unsavedComponentNames) unsavedList += "- " + unsavedName + "\r\n";
+                MsgBoxFront(T("UnsavedComponentsWarningPrefix") + unsavedComponentNames.Count + T("UnsavedComponentsWarningSuffix") + "\r\n\r\n" + unsavedList,
+                    vbExclamation, T("AppTitle"));
+                LogLine("ProcessAssemblyTree: " + unsavedComponentNames.Count + " component(s) skipped (no file on disk).");
+            }
+
+            var order = tree.Order;
+            LogLine("ProcessAssemblyTree: discovered " + order.Count + " component(s) in the tree (excluding the top-level document itself).");
+            if (order.Count == 0) return false;
+
+            var models = tree.Models;
+
+            // Each linked component with the item it is linked to: the only chance to notice a link copied
+            // by a manual Save As before anything is touched.
+            var lineByPath = new Dictionary<string, string>(StringComparer.Ordinal);
+            var updatablePaths = new HashSet<string>(StringComparer.Ordinal);
+            var lockedList = "";
+            object summaryLinkedInfo = null; // a VBA Dim in the loop keeps its value from the last round
+            foreach (var p in order)
+            {
+                var summaryLine = LeafOf(p);
+
+                var summaryLinkedId = GetLinkedItemIdOn(models[p]);
+                if (summaryLinkedId != "")
+                {
+                    try { summaryLinkedInfo = ApiGet("/items/" + summaryLinkedId); }
+                    catch { /* On Error Resume Next: the last value stays */ }
+                    if (summaryLinkedInfo != null)
+                    {
+                        summaryLine += T("AlreadyInPdmAsPrefix") + JsonGetLong(summaryLinkedInfo, "itemNumber", 0) +
+                                       " (" + JsonGetString(summaryLinkedInfo, "fileName", "") + ")";
+
+                        // Linked components are only referenced, never sent again, except those in work
+                        // (updated after Yes); one in review or released is listed as not sent.
+                        var summaryStatus = JsonGetString(summaryLinkedInfo, "status", "");
+                        if (summaryStatus != "sprawdzany" && summaryStatus != "wydany")
+                            updatablePaths.Add(p);
+                        if (summaryStatus == "sprawdzany" || summaryStatus == "wydany")
+                        {
+                            summaryLine += " -- " + StatusLabel(summaryStatus) + T("NotSentSuffix");
+                            lockedList += "- " + LeafOf(p) + " -- " + StatusLabel(summaryStatus) + "\r\n";
+                            lockedComponents.Add(JsonGetLong(summaryLinkedInfo, "itemNumber", 0) + "(" +
+                                                 JsonGetString(summaryLinkedInfo, "fileName", "") + ") -- " + StatusLabel(summaryStatus));
+                        }
+                    }
+                }
+
+                lineByPath[p] = summaryLine;
+            }
+            var summary = TreeSummaryText(topModel.GetPathName() ?? "", order, tree.Edges, lineByPath);
+
+            // The assembly itself, linked and in work, is updated with its components: counted before the
+            // window, which says files in work will be updated.
+            var topLinkedId = GetLinkedItemIdOn(topModel);
+            var topUpdatable = false;
+            if (topLinkedId != "")
+            {
+                object topInfo = null;
+                try { topInfo = ApiGet("/items/" + topLinkedId); }
+                catch { /* On Error Resume Next */ }
+                if (topInfo != null)
+                {
+                    var topStatus = JsonGetString(topInfo, "status", "");
+                    if (topStatus != "sprawdzany" && topStatus != "wydany") topUpdatable = true;
+                }
+            }
+            var anyUpdatable = updatablePaths.Count > 0 || topUpdatable;
+
+            // One window decides the whole assembly.
+            var updateNote = "";
+            if (anyUpdatable) updateNote = "\r\n\r\n" + T("AssemblyUpdateNote");
+            var choice = MsgBoxFront(T("AssemblyLinksPart1") + order.Count + T("AssemblyLinksPart2") + "\r\n\r\n" +
+                                     summary + "\r\n" +
+                                     T("AssemblyLinksPart3") + "\r\n\r\n" +
+                                     T("AssemblyLinksPart4") + updateNote,
+                                     vbYesNoCancel + vbQuestion, T("AssemblyDetectedTitle"));
+            if (choice == vbCancel) return true;
+            // No: nothing new is made and nothing updated; linked components still go into the structure.
+            var sendNewComponents = choice == vbYes;
+
+            var updateExisting = sendNewComponents && anyUpdatable;
+            var updateStep = false;
+            var updatePdf = false;
+            if (updateExisting)
+            {
+                updateStep = MsgBoxFront(T("UpdateExistingStepPrompt"), vbYesNo + vbQuestion + vbDefaultButton1, T("AppTitle")) == vbYes;
+                // No PDF question: the PDF slot of a part or assembly holds its drawing.
+                updatePdf = false;
+                if (topUpdatable)
+                {
+                    gTopPresetItemId = topLinkedId;
+                    gTopPresetStep = updateStep;
+                    gTopPresetPdf = updatePdf;
+                }
+            }
+
+            // Released and in-review files are not sent: said here, so main does not repeat it at the end.
+            if (sendNewComponents && lockedList != "")
+            {
+                MsgBoxFront(T("LockedNotSent") + "\r\n\r\n" + lockedList, vbInformation, T("AppTitle"));
+                gLockedShown = true;
+            }
+
+            // The progress list, now that the person said yes: components in the order they go, then the
+            // assembly itself.
+            var progKeys = new List<string>();
+            var progLabels = new List<string>();
+            foreach (var progPath in order)
+            {
+                progKeys.Add(progPath);
+                progLabels.Add(ProgressLabelFor(progPath));
+            }
+            progKeys.Add(TOP_DOCUMENT_PROGRESS_KEY);
+            progLabels.Add(ProgressLabelFor(topModel.GetPathName() ?? ""));
+            ProgressStart("upload", progKeys, progLabels, tree.Edges.Select(e => (e.Parent, e.Child)).ToList(), topModel.GetPathName() ?? "", TOP_DOCUMENT_PROGRESS_KEY);
+
+            var edges = tree.Edges;
+
+            // path -> item id of the components handled so far, linked or made now.
+            var pathToItemId = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            // Made in this run, only as a side effect of going leaves first: hidden from the project root
+            // once attached under their real parent. A linked component's visibility is left alone.
+            var newlyCreatedPaths = new HashSet<string>(StringComparer.Ordinal);
+
+            // The previous entry is ticked at the start of the next, the last one after the loop.
+            var progPrevKey = "";
+
+            foreach (var filePath in order)
+            {
+                if (progPrevKey != "") ProgressMark(progPrevKey, "done");
+                // Cancelled in the browser: stops before the next component.
+                if (TransferCancelled())
+                {
+                    LogLine("Assembly tree: cancelled from the browser before " + filePath);
+                    return true;
+                }
+                ProgressMark(filePath, "active");
+                progPrevKey = filePath;
+                var childModel = models[filePath];
+
+                var existingItemId = GetLinkedItemIdOn(childModel);
+                if (existingItemId != "")
+                {
+                    if (!ItemStillExists(existingItemId))
+                    {
+                        LogLine("Component's linked PDM item " + existingItemId + " no longer exists (deleted?) -- clearing stale link: " + filePath);
+                        SetLinkedItemOn(childModel, "", "", "");
+                        existingItemId = "";
+                    }
+                }
+
+                if (existingItemId != "")
+                {
+                    pathToItemId.Add(filePath, existingItemId);
+                    if (updateExisting && updatablePaths.Contains(filePath))
+                    {
+                        // As a manual upload to an existing item. One failure does not stop the run.
+                        Dictionary<string, object> updRes = null;
+                        Exception updError = null;
+                        try { updRes = PushToExistingItem(childModel, existingItemId, filePath, targetFolder); }
+                        catch (Exception e) { updError = e; }
+                        if (updError != null)
+                        {
+                            ProgressMark(filePath, "failed");
+                            progPrevKey = "";
+                            LogLine("Updating existing component failed (" + ErrNumber(updError) + " " + updError.Message + "): " + filePath);
+                            MsgBoxFront(T("UpdateExistingFailedPrefix") + LeafOf(filePath) + "\r\n" + updError.Message, vbExclamation, T("AppTitle"));
+                        }
+                        else if (updRes != null)
+                        {
+                            if (updateStep) UploadStepAttachment(childModel, existingItemId, JsonGetLong(updRes, "itemNumber", 0), JsonGetString(updRes, "name", ""), JsonGetLong(updRes, "revision", 1));
+                            if (updatePdf) UploadPdfAttachment(childModel, existingItemId, JsonGetLong(updRes, "itemNumber", 0), JsonGetString(updRes, "name", ""), JsonGetLong(updRes, "revision", 1));
+                            LogLine("Updated existing component " + existingItemId + ": " + filePath);
+                        }
+                    }
+                    LogLine("Component already linked to PDM item " + existingItemId + ": " + filePath);
+                }
+                else if (sendNewComponents)
+                {
+                    // The browser decides new / duplicate / attach to existing, one component at a time. The
+                    // run's open tab takes the form; a new tab (after an OK, which lets the browser take the
+                    // focus again) only when none took it.
+                    var compSuggestedName = BaseNameFromPath(filePath);
+
+                    var compTicket = NewGuid();
+                    if (!PublishCadRequest(compTicket, compSuggestedName, ItemTypeOf(childModel),
+                                           MaterialNameOf(childModel), DocumentSizeOf(childModel), true))
+                    {
+                        if (gRunTabOpened) MsgBoxFront(T("NewComponentBrowserPromptPrefix") + compSuggestedName + T("NewComponentBrowserPromptSuffix"), vbInformation, T("AppTitle"));
+                        OpenUrlInBrowser(BuildBrowserCreateUrl(compTicket, compSuggestedName, MaterialNameOf(childModel), DocumentSizeOf(childModel), ItemTypeOf(childModel), true));
+                    }
+
+                    var compTicketData = WaitForTicket(compTicket, cancellableFromBrowser: true);
+                    if (compTicketData == null) return true;
+
+                    var compExportStep = true;
+                    var compStepValue = JsonValue(compTicketData, "exportStep");
+                    if (compStepValue != null) compExportStep = CBool(compStepValue);
+
+                    var compExportPdf = false;
+                    var compPdfValue = JsonValue(compTicketData, "exportPdf");
+                    if (compPdfValue != null) compExportPdf = CBool(compPdfValue);
+
+                    var compIsExisting = JsonValue(compTicketData, "existing") is bool compExisting && compExisting;
+
+                    var compTicketItemId = JsonGetString(compTicketData, "itemId", "");
+
+                    Dictionary<string, object> created;
+                    if (compIsExisting)
+                    {
+                        created = PushToExistingItem(childModel, compTicketItemId, filePath, targetFolder);
+                        // Released and a new revision declined: like any other cancel here.
+                        if (created == null) return true;
+                    }
+                    else
+                    {
+                        // New item: the browser made it with this ticket; only the file is left.
+                        var compTicketItemNumber = JsonGetLong(compTicketData, "itemNumber", 0);
+                        var compTicketName = JsonGetString(compTicketData, "name", compSuggestedName);
+
+                        RenameAndUpload(childModel, filePath, compTicketItemId, compTicketItemNumber, compTicketName, 1, targetFolder);
+                        created = new Dictionary<string, object>
+                        {
+                            ["itemId"] = compTicketItemId,
+                            ["itemNumber"] = compTicketItemNumber,
+                            ["name"] = compTicketName,
+                            ["revision"] = 1,
+                        };
+                    }
+
+                    var newItemId = JsonGetString(created, "itemId", "");
+                    if (compExportStep) UploadStepAttachment(childModel, newItemId, JsonGetLong(created, "itemNumber", 0), JsonGetString(created, "name", ""), JsonGetLong(created, "revision", 1));
+                    if (compExportPdf) UploadPdfAttachment(childModel, newItemId, JsonGetLong(created, "itemNumber", 0), JsonGetString(created, "name", ""), JsonGetLong(created, "revision", 1));
+                    SetLinkedItemOn(childModel, newItemId, JsonGetLong(created, "itemNumber", 0).ToString(), JsonGetString(created, "name", ""));
+                    pathToItemId.Add(filePath, newItemId);
+                    newlyCreatedPaths.Add(filePath);
+                }
+                else
+                {
+                    // Not linked and No: left out, so it takes part in no relation either.
+                    LogLine("Component not yet linked, skipping (user declined sending new components): " + filePath);
+                }
+
+                // Relations where this file is the parent: its children, earlier in the order, have ids now.
+                if (pathToItemId.ContainsKey(filePath))
+                {
+                    var localChildIdsHere = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var edgePre in edges)
+                        if (edgePre.Parent == filePath && pathToItemId.ContainsKey(edgePre.Child))
+                            localChildIdsHere.Add(pathToItemId[edgePre.Child]);
+                    SyncStaleChildren(pathToItemId[filePath], localChildIdsHere);
+
+                    foreach (var edge2 in edges)
+                    {
+                        if (edge2.Parent != filePath || !pathToItemId.ContainsKey(edge2.Child)) continue;
+                        var relErr = "";
+                        try { ApiPostJson("/items/" + pathToItemId[filePath] + "/children", "{\"childId\":" + JsonStr(pathToItemId[edge2.Child]) + ",\"quantity\":" + edge2.Qty + "}"); }
+                        catch (Exception e) { relErr = e.Message; }
+                        if (relErr != "")
+                        {
+                            MsgBoxFront(T("CreatedButFailedAttachPart1") + LeafOf(edge2.Child) +
+                                        T("CreatedButFailedAttachPart2") + LeafOf(filePath) + T("CreatedButFailedAttachPart3") + relErr, vbExclamation, T("AppTitle"));
+                        }
+                        else if (newlyCreatedPaths.Contains(edge2.Child))
+                        {
+                            try { ApiPatchJson("/items/" + pathToItemId[edge2.Child] + "/visibility", "{\"showInTree\":false}"); }
+                            catch { /* On Error Resume Next */ }
+                        }
+                    }
+                }
+            }
+
+            if (progPrevKey != "") ProgressMark(progPrevKey, "done");
+
+            // Relations under the assembly itself: attached by the caller once it has an item.
+            var topPath = topModel.GetPathName() ?? "";
+            foreach (var edge3 in edges)
+                if (edge3.Parent == topPath && pathToItemId.ContainsKey(edge3.Child))
+                    edgesForTop.Add((pathToItemId[edge3.Child], edge3.Qty, newlyCreatedPaths.Contains(edge3.Child)));
+            return false;
         }
 
         // --- Structure in PDM (SyncStaleChildren) ----------------------------------------------------
