@@ -9,8 +9,9 @@
 [![Release](https://img.shields.io/github/v/release/pawelcel/EasyPDM-SolidWorks-Addon?label=release)](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/releases/latest) [![License: MIT](https://img.shields.io/github/license/pawelcel/EasyPDM-SolidWorks-Addon)](LICENSE) [![Tests](https://img.shields.io/github/actions/workflow/status/pawelcel/EasyPDM-SolidWorks-Addon/check.yml?branch=main&label=tests)](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/actions/workflows/check.yml) [![Wiki](https://img.shields.io/badge/Doku-Wiki-blue)](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki)
 
 Die SolidWorks-Seite von [EasyPDM](https://github.com/pawelcel/EasyPDM), einem kleinen PDM auf dem
-eigenen Server: eine **EasyPDM-Registerkarte** im CommandManager mit Dokumentbereich, die
-**Makros Upload und Download**, die sie ausführt, und das **EasyPDM-Zeichnungsblatt**, dessen
+eigenen Server: eine **EasyPDM-Registerkarte** im CommandManager mit Dokumentbereich und den
+Befehlen **Upload und Download** (eigener Code des Add-ins oder die EasyPDM-Makros, wenn unter
+Tools → EasyPDM **Makros verwenden** aktiviert ist), und das **EasyPDM-Zeichnungsblatt**, dessen
 Schriftfeld sich selbst ausfüllt. Getestet mit SOLIDWORKS 2024 SP5 und 2026.
 
 ![Die EasyPDM-Registerkarte in SOLIDWORKS: Upload, Download, Folder, Lock, Report und Log in/out](docs/images/ribbon.png)

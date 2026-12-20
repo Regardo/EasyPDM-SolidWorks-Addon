@@ -9,8 +9,9 @@
 [![Release](https://img.shields.io/github/v/release/pawelcel/EasyPDM-SolidWorks-Addon?label=release)](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/releases/latest) [![License: MIT](https://img.shields.io/github/license/pawelcel/EasyPDM-SolidWorks-Addon)](LICENSE) [![Tests](https://img.shields.io/github/actions/workflow/status/pawelcel/EasyPDM-SolidWorks-Addon/check.yml?branch=main&label=tests)](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/actions/workflows/check.yml) [![Wiki](https://img.shields.io/badge/docs-wiki-blue)](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki)
 
 The SolidWorks side of [EasyPDM](https://github.com/pawelcel/EasyPDM), a small, self-hosted PDM:
-an **EasyPDM tab** in the CommandManager with a document panel, the **Upload and Download macros**
-it runs, and the **EasyPDM drawing sheet** whose title block fills itself in. Tested on
+an **EasyPDM tab** in the CommandManager with a document panel and the **Upload and Download**
+commands (the add-in's own code, or the EasyPDM macros with Tools → EasyPDM → **Use macros**
+checked), and the **EasyPDM drawing sheet** whose title block fills itself in. Tested on
 SOLIDWORKS 2024 SP5 and 2026.
 
 ![The EasyPDM tab in SOLIDWORKS: Upload, Download, Folder, Lock, Report and Log in/out](docs/images/ribbon.png)

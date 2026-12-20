@@ -29,7 +29,7 @@ None of them is changed from here.
   - the same requests to the EasyPDM server, in the same order.
 - **Macro or C#: the "Use macros" menu item.** One switch for the whole add-in, kept for good, not
   only while porting: the person can go back to the macros at any time (`Addin/Port/Engine.cs`,
-  default: the macros). A command without a port yet runs as the macro either way
+  default: the C#). A command without a port yet runs as the macro either way
   (`RunMacroOrPort` in `EasyPdmAddin.cs`).
 - **Where the port lives.** `Addin/Port/`: `Macro.cs` the code both macros share, one class per
   macro (`EasyPDMDownload.cs`, `EasyPDMUpload.cs`) for the rest, `VbaDialogs.cs` MsgBox and

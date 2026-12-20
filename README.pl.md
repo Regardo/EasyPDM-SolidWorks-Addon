@@ -9,8 +9,9 @@
 [![Release](https://img.shields.io/github/v/release/pawelcel/EasyPDM-SolidWorks-Addon?label=release)](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/releases/latest) [![License: MIT](https://img.shields.io/github/license/pawelcel/EasyPDM-SolidWorks-Addon)](LICENSE) [![Tests](https://img.shields.io/github/actions/workflow/status/pawelcel/EasyPDM-SolidWorks-Addon/check.yml?branch=main&label=tests)](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/actions/workflows/check.yml) [![Wiki](https://img.shields.io/badge/dokumentacja-wiki-blue)](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/wiki)
 
 Strona SolidWorks systemu [EasyPDM](https://github.com/pawelcel/EasyPDM) — małego PDM na własnym
-serwerze: **zakładka EasyPDM** w CommandManagerze z panelem dokumentu, **makra Upload i Download**,
-które uruchamia, oraz **arkusz rysunkowy EasyPDM** z tabelką, która wypełnia się sama.
+serwerze: **zakładka EasyPDM** w CommandManagerze z panelem dokumentu i poleceniami **Upload
+i Download** (własny kod dodatku albo makra EasyPDM, gdy w Tools → EasyPDM zaznaczone jest
+**Używaj makr**) oraz **arkusz rysunkowy EasyPDM** z tabelką, która wypełnia się sama.
 Sprawdzone na SOLIDWORKS 2024 SP5 i 2026.
 
 ![Zakładka EasyPDM w SOLIDWORKS: Upload, Download, Folder, Lock, Report i Log in/out](docs/images/ribbon.png)

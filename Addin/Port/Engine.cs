@@ -10,7 +10,8 @@ namespace EasyPDM.SolidWorksAddin.Port
     {
         private const string Key = @"Software\VB and VBA Program Settings\EasyPDM\Addin";
 
-        /// True (the default, while the port is under way): the macros run.
+        /// True only once the person checked the item: the macros run. By default the C# runs, and the
+        /// macros stay the way back.
         public static bool UseMacros
         {
             get
@@ -18,9 +19,9 @@ namespace EasyPDM.SolidWorksAddin.Port
                 try
                 {
                     using (var k = Registry.CurrentUser.OpenSubKey(Key))
-                        return !(k?.GetValue("UseMacros") is string s) || s != "0";
+                        return k?.GetValue("UseMacros") is string s && s == "1";
                 }
-                catch { return true; }
+                catch { return false; }
             }
             set
             {
