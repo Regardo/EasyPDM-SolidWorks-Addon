@@ -21,9 +21,12 @@ namespace EasyPDM.SolidWorksAddin.Port
         public const int vbSystemModal = 0x1000;
         public const int vbOK = 1, vbCancel = 2, vbYes = 6, vbNo = 7;
 
-        /// VBA's MsgBox(prompt, buttons, title).
+        /// VBA's MsgBox(prompt, buttons, title). VBA shows only the first 1023 characters of the prompt: a long
+        /// list in it (Upload's "Assembly detected") loses its end, the question included.
         public static int MsgBox(string prompt, int buttons, string title) =>
-            MessageBoxW(Owner(), prompt ?? "", title ?? "", (uint)buttons);
+            MessageBoxW(Owner(), Left(prompt ?? "", 1023), title ?? "", (uint)buttons);
+
+        private static string Left(string s, int length) => s.Length > length ? s.Substring(0, length) : s;
 
         /// VBA's InputBox(prompt, title, default): the text typed, "" for Cancel or the close box.
         public static string InputBox(string prompt, string title, string defaultText = "")
