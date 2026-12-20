@@ -31,11 +31,6 @@ None of them is changed from here.
   only while porting: the person can go back to the macros at any time (`Addin/Port/Engine.cs`,
   default: the macros). A command without a port yet runs as the macro either way
   (`RunMacroOrPort` in `EasyPdmAddin.cs`).
-- **Upload is ported in parts**, in the order of `main`'s own path: main and a new part, the
-  STEP/picture/3D exports, an existing item, an assembly, a drawing, the EasyPDM title block. Until
-  the last part is done Upload runs as the macro whatever "Use macros" says; the registry value
-  `Addin\PortUpload` = "1" lets the parts done so far run for checking (`Engine.UploadPortUnderWay`),
-  and the procedures still to come stop with `NotPortedYet`. The switch goes with the last part.
 - **Where the port lives.** `Addin/Port/`: `Macro.cs` the code both macros share, one class per
   macro (`EasyPDMDownload.cs`, `EasyPDMUpload.cs`) for the rest, `VbaDialogs.cs` MsgBox and
   InputBox as VBA shows them, `MacroTexts.cs` the macros' texts, generated from the `.bas` and

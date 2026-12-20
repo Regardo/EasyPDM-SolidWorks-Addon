@@ -1,15 +1,8 @@
 // The C# port of EasyPDMUpload.bas, procedure by procedure; the code both macros share is in Macro.cs.
 //
-// Ported in parts, in the order of main's own path. Done: what the add-in's Log in/out button runs
-// (LoginInBrowser, Logout); part 1, main with a part or an assembly that is not linked yet: the
-// browser's new item, the file saved under the PDM name and sent (RenameAndUpload), the progress list;
-// part 2, the STEP, the model picture and the 3D view sent with it; part 3, an item that is already
-// there (PushToExistingItem: in work, released with a new revision, under review); part 4, an
-// assembly and its components (ProcessAssemblyTree); part 5, a drawing (UploadDrawingForActiveDoc: the item
-// from the views or the file name, or asked in the browser; the PDF); part 6, the EasyPDM title block
-// (FillDrawingSheet: the sheet's properties, the balloons, the processes, revisions and parts list tables, the logo).
-// The procedures of the parts still to come stop with NotPortedYet; until all of them are done the add-in
-// runs Upload as the macro (Engine.UploadPortUnderWay).
+// Ported in parts, in the order of main's own path: main with a new part or assembly, the STEP and
+// picture exports, an item that is already there, an assembly's components, a drawing, the EasyPDM
+// title block; and what the add-in's Log in/out button runs (LoginInBrowser, Logout).
 
 using System;
 using System.Collections.Generic;
@@ -75,11 +68,6 @@ namespace EasyPDM.SolidWorksAddin.Port
         {
             if (BrowserLogin() == -1) MsgBoxFront(T("BrowserLoginOldServer"), vbExclamation, T("AppTitle"));
         }
-
-        // --- Parts still to come -----------------------------------------------------------------
-
-        private static Exception NotPortedYet(string procedure) =>
-            new NotSupportedException(procedure + " is not ported to C# yet: Upload needs the macros (Tools > EasyPDM > Use macros).");
 
         // --- Helpers for what VBA does by itself -------------------------------------------------
 

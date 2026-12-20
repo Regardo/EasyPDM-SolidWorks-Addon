@@ -7,7 +7,7 @@ and the drawing sheet were released with EasyPDM itself; see the
 ## [Unreleased]
 
 ### Added
-- **Use macros.** A new item in the Tools → EasyPDM menu chooses what runs the commands: the EasyPDM macros (checked, the default) or the add-in's own C# port of them. So far Download and Log in/out are ported; Upload still runs the macro either way.
+- **Use macros.** A new item in the Tools → EasyPDM menu chooses what runs the commands: the EasyPDM macros (checked, the default) or the add-in's own C# port of them. Download, Upload and Log in/out are ported, so with the item unchecked no macro runs.
 
 ### Fixed
 - **Empty 3D view.** SolidWorks can report a successful GLB export and write a file of a few kilobytes without the model (seen with SolidWorks 2025); Upload sent it, and EasyPDM showed "The 3D model could not be loaded". Upload now looks into the GLB and sends an STL instead when the model is missing or incomplete, and the run log says so. Needs EasyPDM 26.12.6 or later, with `.stl` among the allowed file types if the server has a list. ([#3](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/issues/3))

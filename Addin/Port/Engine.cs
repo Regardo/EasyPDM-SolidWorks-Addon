@@ -28,21 +28,5 @@ namespace EasyPDM.SolidWorksAddin.Port
                     k.SetValue("UseMacros", value ? "1" : "0", RegistryValueKind.String);
             }
         }
-
-        /// Upload is ported in parts and runs as the macro until all of them are done, whatever "Use
-        /// macros" says. "PortUpload" = "1" lets the parts done so far run, for checking them against the
-        /// macro; the parts still to come stop with an error. Goes away with the last part.
-        public static bool UploadPortUnderWay
-        {
-            get
-            {
-                try
-                {
-                    using (var k = Registry.CurrentUser.OpenSubKey(Key))
-                        return k?.GetValue("PortUpload") is string s && s == "1";
-                }
-                catch { return false; }
-            }
-        }
     }
 }
