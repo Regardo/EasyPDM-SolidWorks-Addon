@@ -24,6 +24,7 @@ namespace EasyPDM.SolidWorksAddin.Port
         protected override Dictionary<string, string> TextsEn => MacroTexts.UploadEn;
         protected override Dictionary<string, string> TextsPl => MacroTexts.UploadPl;
         protected override Dictionary<string, string> TextsDe => MacroTexts.UploadDe;
+        protected override Dictionary<string, string> TextsUk => MacroTextsUk.UploadUk;
 
         private const string CUSTPROP_ITEM_ID = "EasyPDM_ItemId";
         private const string CUSTPROP_ITEM_NUMBER = "EasyPDM_ItemNumber";

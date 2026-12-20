@@ -2,7 +2,7 @@
 
 # EasyPDM für SolidWorks
 
-[English](README.md) | [Polski](README.pl.md) | **Deutsch**
+[English](README.md) | [Polski](README.pl.md) | **Deutsch** | [Українська](README.uk.md)
 
 [<img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" width="136">](https://buymeacoffee.com/easypdm)
 

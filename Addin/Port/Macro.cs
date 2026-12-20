@@ -53,6 +53,7 @@ namespace EasyPDM.SolidWorksAddin.Port
         protected abstract Dictionary<string, string> TextsEn { get; }
         protected abstract Dictionary<string, string> TextsPl { get; }
         protected abstract Dictionary<string, string> TextsDe { get; }
+        protected abstract Dictionary<string, string> TextsUk { get; }
 
         // --- Language and texts (DetectLanguage, GetLang, T) --------------------------------------
 
@@ -91,7 +92,7 @@ namespace EasyPDM.SolidWorksAddin.Port
 
         protected string GetLang()
         {
-            if (g_Lang == "") g_Lang = DetectLanguage();
+            if (g_Lang == "") g_Lang = Languages.Of(DetectLanguage()); // the add-in's choice: the macro has no Ukrainian
             return g_Lang;
         }
 
@@ -103,6 +104,7 @@ namespace EasyPDM.SolidWorksAddin.Port
             {
                 case "pl": table = TextsPl; break;
                 case "de": table = TextsDe; break;
+                case "uk": return TextsUk.TryGetValue(key, out var uk) ? uk : TextsEn.TryGetValue(key, out var en) ? en : "";
                 default: table = TextsEn; break;
             }
             return table.TryGetValue(key, out var text) ? text : "";

@@ -8,6 +8,7 @@ and the drawing sheet were released with EasyPDM itself; see the
 
 ### Added
 - **Use macros.** A new item in the Tools → EasyPDM menu chooses what runs the commands: the add-in's own C# port of the EasyPDM macros (unchecked, the default) or the macros themselves (checked). Download, Upload and Log in/out are ported, so by default no macro runs; the macros stay in the zip as the way back.
+- **Ukrainian.** The add-in speaks Ukrainian too: its menus, the document panel and the windows of Upload, Download and Log in/out. Tools → EasyPDM → **Language** chooses English, Polish, German or Ukrainian; Auto, the default, follows SOLIDWORKS as before, and picks Ukrainian when SOLIDWORKS would be in English and Windows is in Ukrainian (SOLIDWORKS has no Ukrainian). The menus and the panel change when SOLIDWORKS starts again. With Use macros checked the macros keep their English, Polish and German.
 
 ### Fixed
 - **Empty 3D view.** SolidWorks can report a successful GLB export and write a file of a few kilobytes without the model (seen with SolidWorks 2025); Upload sent it, and EasyPDM showed "The 3D model could not be loaded". Upload now looks into the GLB and sends an STL instead when the model is missing or incomplete, and the run log says so. Needs EasyPDM 26.12.6 or later, with `.stl` among the allowed file types if the server has a list. ([#3](https://github.com/pawelcel/EasyPDM-SolidWorks-Addon/issues/3))

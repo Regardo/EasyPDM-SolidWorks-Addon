@@ -37,6 +37,7 @@ namespace EasyPDM.SolidWorksAddin
     public class EasyPdmAddin : ISwAddin
     {
         private const int GroupId = 0x45504D; // "EPM"
+        private const int LanguageGroupId = GroupId + 1;
         private const string Title = "EasyPDM";
 
         private ISldWorks _sw;
@@ -70,6 +71,7 @@ namespace EasyPDM.SolidWorksAddin
             {
                 icons = Icons.Write();
                 CreateCommands(icons);
+                CreateLanguageMenu();
             }
             catch (Exception e)
             {
@@ -94,6 +96,7 @@ namespace EasyPDM.SolidWorksAddin
             if (_taskpane != null) Marshal.ReleaseComObject(_taskpane);
             _taskpane = null;
             try { _commands?.RemoveCommandGroup2(GroupId, true); } catch { /* SOLIDWORKS is closing */ }
+            try { _commands?.RemoveCommandGroup2(LanguageGroupId, true); } catch { /* SOLIDWORKS is closing */ }
             if (_commands != null) Marshal.ReleaseComObject(_commands);
             _commands = null;
             _sw = null;
@@ -102,9 +105,12 @@ namespace EasyPDM.SolidWorksAddin
             return true;
         }
 
+        /// The language chosen in the Language menu, or in Auto SOLIDWORKS' (see Languages).
+        private string Language() => Languages.Of(SolidWorksLanguage());
+
         /// SOLIDWORKS' language: English when "Use English language menus" is ticked, otherwise
         /// the language of its menus; Windows' only when SOLIDWORKS cannot be asked.
-        private string Language()
+        private string SolidWorksLanguage()
         {
             try
             {
@@ -186,6 +192,23 @@ namespace EasyPDM.SolidWorksAddin
                 tab = _commands.AddCommandTab((int)docType, Title);
                 tab.AddCommandTabBox().AddCommands(commandIds, textBelow);
             }
+        }
+
+        /// Tools > EasyPDM > Language: Auto and the languages by their own names, the chosen one
+        /// checked. Menu only; the group is rebuilt each time, as its title is translated.
+        private void CreateLanguageMenu()
+        {
+            int errors = 0;
+            var tip = T("The add-in's language (Auto: SOLIDWORKS' own)");
+            var group = _commands.CreateCommandGroup2(LanguageGroupId, Title + "\\" + T("Language"), tip, tip, -1, true, ref errors);
+            for (var i = 0; i < Languages.Choices.Length; i++)
+            {
+                var name = Languages.Choices[i].Name;
+                group.AddCommandItem2(name, -1, tip, tip, -1, "OnLanguage" + i, "OnLanguage" + i + "Enable", i + 1, (int)swCommandItemType_e.swMenuItem);
+            }
+            group.HasToolbar = false;
+            group.HasMenu = true;
+            group.Activate();
         }
 
         private void CreatePanel(Icons.Paths icons)
@@ -316,6 +339,29 @@ namespace EasyPDM.SolidWorksAddin
         }
 
         public int OnUseMacrosEnable() => Port.Engine.UseMacros ? 3 : 1;
+
+        // The Language menu, one callback per choice (SOLIDWORKS calls them by name, without arguments).
+        public void OnLanguage0() => ChooseLanguage(0);
+        public void OnLanguage1() => ChooseLanguage(1);
+        public void OnLanguage2() => ChooseLanguage(2);
+        public void OnLanguage3() => ChooseLanguage(3);
+        public void OnLanguage4() => ChooseLanguage(4);
+        public int OnLanguage0Enable() => LanguageEnable(0);
+        public int OnLanguage1Enable() => LanguageEnable(1);
+        public int OnLanguage2Enable() => LanguageEnable(2);
+        public int OnLanguage3Enable() => LanguageEnable(3);
+        public int OnLanguage4Enable() => LanguageEnable(4);
+
+        private static int LanguageEnable(int i) => Languages.Chosen == Languages.Choices[i].Code ? 3 : 1;
+
+        /// The C# commands speak the new language at once; the menus and the panel, made when
+        /// SOLIDWORKS loads the add-in, at its next start.
+        private void ChooseLanguage(int i)
+        {
+            Languages.Chosen = Languages.Choices[i].Code;
+            Log.Line("Language: " + Languages.Choices[i].Name);
+            Tell(T("Language: {0}. Upload and Download speak it from now on, the menus and the panel once SOLIDWORKS starts again.", Languages.Choices[i].Name));
+        }
 
         public void OnLock()
         {

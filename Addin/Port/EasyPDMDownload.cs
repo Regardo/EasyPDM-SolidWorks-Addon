@@ -24,6 +24,7 @@ namespace EasyPDM.SolidWorksAddin.Port
         protected override Dictionary<string, string> TextsEn => MacroTexts.DownloadEn;
         protected override Dictionary<string, string> TextsPl => MacroTexts.DownloadPl;
         protected override Dictionary<string, string> TextsDe => MacroTexts.DownloadDe;
+        protected override Dictionary<string, string> TextsUk => MacroTextsUk.DownloadUk;
 
         private const int SW_DOC_PART = 1, SW_DOC_ASSEMBLY = 2, SW_DOC_DRAWING = 3;
 

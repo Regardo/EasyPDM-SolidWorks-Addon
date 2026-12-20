@@ -53,8 +53,11 @@ A .NET Framework 4.8 class library (what SOLIDWORKS loads), COM-visible, impleme
 embedded, so the add-in ships none of them and binds to the installed SOLIDWORKS. It builds on
 Linux too (`dotnet build -c Release`), which is how the release workflow builds it.
 
-Texts are in English, Polish and German, in SOLIDWORKS' language (English when "Use English language menus"
-is ticked), as in the macros.
+Texts are in English, Polish, German and Ukrainian. Tools → EasyPDM → Language chooses one; Auto, the
+default, follows SOLIDWORKS' language (English when "Use English language menus" is ticked) as the macros
+do, and gives Ukrainian where that would be English and Windows is in Ukrainian. The menus and the panel
+change at the next start of SOLIDWORKS, Upload and Download at once. The macros themselves (Use macros)
+know no Ukrainian and keep following SOLIDWORKS.
 Icons are drawn at start-up into `%LOCALAPPDATA%\EasyPDM\SolidWorks`. What the add-in asks
 the server and decides is logged to `%TEMP%\EasyPDM_addin.log`, beside the macros' own logs.
 
