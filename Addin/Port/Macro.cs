@@ -266,7 +266,11 @@ namespace EasyPDM.SolidWorksAddin.Port
 
         /// One request as the macros' http.Open / setRequestHeader / send make it. Throws when the server
         /// cannot be reached (the macros' NetErr), never for a status.
-        protected static HttpAnswer HttpSend(string method, string url, string body = null, string contentType = null, string cookie = null, bool noCache = false)
+        protected static HttpAnswer HttpSend(string method, string url, string body = null, string contentType = null, string cookie = null, bool noCache = false) =>
+            HttpSendBytes(method, url, Encoding.UTF8.GetBytes(body ?? ""), contentType, cookie, noCache);
+
+        /// HttpSend with a body of bytes: Upload's WinHttpRequest sending a multipart Byte() array.
+        protected static HttpAnswer HttpSendBytes(string method, string url, byte[] bytes, string contentType = null, string cookie = null, bool noCache = false)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = method;
@@ -283,7 +287,6 @@ namespace EasyPDM.SolidWorksAddin.Port
             if (!string.IsNullOrEmpty(cookie)) req.Headers[HttpRequestHeader.Cookie] = cookie;
             if (method != "GET")
             {
-                var bytes = Encoding.UTF8.GetBytes(body ?? "");
                 req.ContentLength = bytes.Length;
                 if (bytes.Length > 0)
                     using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);

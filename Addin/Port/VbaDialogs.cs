@@ -15,7 +15,8 @@ namespace EasyPDM.SolidWorksAddin.Port
     internal static class VbaDialogs
     {
         // VBA's VbMsgBoxStyle and VbMsgBoxResult values, which are Windows' own.
-        public const int vbOKOnly = 0, vbOKCancel = 1, vbYesNo = 4;
+        public const int vbOKOnly = 0, vbOKCancel = 1, vbYesNoCancel = 3, vbYesNo = 4;
+        public const int vbDefaultButton1 = 0, vbDefaultButton2 = 256;
         public const int vbCritical = 16, vbQuestion = 32, vbExclamation = 48, vbInformation = 64;
         public const int vbSystemModal = 0x1000;
         public const int vbOK = 1, vbCancel = 2, vbYes = 6, vbNo = 7;
@@ -76,6 +77,26 @@ namespace EasyPDM.SolidWorksAddin.Port
         {
             var main = Owner();
             if (main != IntPtr.Zero) SetForegroundWindow(main);
+        }
+
+        /// VBA's AppActivate title: brings to the front the top-level window whose title is `title`, or
+        /// else the first one whose title starts with it. Throws, as VBA does, when there is none.
+        public static void AppActivate(string title)
+        {
+            IntPtr exact = IntPtr.Zero, prefix = IntPtr.Zero;
+            EnumWindows((w, _) =>
+            {
+                if (!IsWindowVisible(w)) return true;
+                var sb = new StringBuilder(512);
+                GetWindowTextW(w, sb, sb.Capacity);
+                var text = sb.ToString();
+                if (exact == IntPtr.Zero && string.Equals(text, title, StringComparison.OrdinalIgnoreCase)) exact = w;
+                if (prefix == IntPtr.Zero && text.StartsWith(title, StringComparison.OrdinalIgnoreCase)) prefix = w;
+                return true;
+            }, IntPtr.Zero);
+            var found = exact != IntPtr.Zero ? exact : prefix;
+            if (found == IntPtr.Zero) throw new ArgumentException("Invalid procedure call or argument");
+            SetForegroundWindow(found);
         }
 
         private static IntPtr Owner()
@@ -147,6 +168,7 @@ namespace EasyPDM.SolidWorksAddin.Port
         private const int IDOK = 1, IDCANCEL = 2;
         private const uint SWP_NOSIZE = 1, SWP_NOZORDER = 4;
 
+        private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
         private delegate IntPtr DialogProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
 
         [StructLayout(LayoutKind.Sequential)]
@@ -161,6 +183,9 @@ namespace EasyPDM.SolidWorksAddin.Port
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc proc, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr hwnd, StringBuilder text, int max);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandleW(string name);
     }
 }

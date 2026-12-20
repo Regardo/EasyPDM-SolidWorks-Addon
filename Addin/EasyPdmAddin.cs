@@ -237,7 +237,8 @@ namespace EasyPDM.SolidWorksAddin
         public void OnUpload()
         {
             if (EnsureSignedIn() && !RefuseOutdated())
-                RunMacro("EasyPDMUpload.swp", "EasyPDMUpload", "main");
+                RunMacroOrPort("EasyPDMUpload.swp", "EasyPDMUpload", "main",
+                    Port.Engine.UploadPortUnderWay ? () => new Port.EasyPDMUpload(_sw).main() : (Action)null);
             RefreshPanel();
         }
 
