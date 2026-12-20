@@ -5,7 +5,8 @@
 // browser's new item, the file saved under the PDM name and sent (RenameAndUpload), the progress list;
 // part 2, the STEP, the model picture and the 3D view sent with it; part 3, an item that is already
 // there (PushToExistingItem: in work, released with a new revision, under review); part 4, an
-// assembly and its components (ProcessAssemblyTree).
+// assembly and its components (ProcessAssemblyTree); part 5, a drawing (UploadDrawingForActiveDoc: the item
+// from the views or the file name, or asked in the browser; the PDF).
 // The procedures of the parts still to come stop with NotPortedYet; until all of them are done the add-in
 // runs Upload as the macro (Engine.UploadPortUnderWay).
 
@@ -77,9 +78,8 @@ namespace EasyPDM.SolidWorksAddin.Port
         private static Exception NotPortedYet(string procedure) =>
             new NotSupportedException(procedure + " is not ported to C# yet: Upload needs the macros (Tools > EasyPDM > Use macros).");
 
-        // Part 5.
-        private void UploadDrawingForActiveDoc(ModelDoc2 swModel, string filePath) => throw NotPortedYet("UploadDrawingForActiveDoc");
-        private void UploadPdfAttachment(ModelDoc2 swModel, string itemId, int itemNumber, string name, int revision) => throw NotPortedYet("UploadPdfAttachment");
+        // Part 6: FillDrawingSheet past its first check, on a drawing that uses the EasyPDM sheet.
+        private void FillDrawingSheetOnEasyPdmSheet() => throw NotPortedYet("FillDrawingSheet");
 
         // --- Helpers for what VBA does by itself -------------------------------------------------
 
@@ -1592,6 +1592,452 @@ namespace EasyPDM.SolidWorksAddin.Port
             try { http = HttpSend("GET", GetBaseUrl() + "/items/" + itemId, cookie: AuthCookieHeader()); }
             catch { return true; }
             return http.Status != 404;
+        }
+
+        // --- Part 5: a drawing ----------------------------------------------------------------------
+
+        private string BuildBrowserDrawingUrl(string ticket, List<string> candidateItemIds)
+        {
+            var candidatesParam = "";
+            foreach (var id in candidateItemIds)
+            {
+                if (candidatesParam != "") candidatesParam += ",";
+                candidatesParam += id;
+            }
+
+            var redirectPath = "/?drawingTicket=" + UrlEncode(ticket) + "&candidates=" + UrlEncode(candidatesParam);
+
+            var loginTicketResponse = ApiPostJson("/auth/browser-bridge-ticket", "{}");
+            var loginTicket = JsonGetString(loginTicketResponse, "ticket");
+
+            return GetBaseUrl() + "/auth/browser-login?ticket=" + UrlEncode(loginTicket) + "&redirect=" + UrlEncode(redirectPath);
+        }
+
+        /// The item a drawing belongs to: from the documents its views show (linked), else from its file name.
+        private void UploadDrawingForActiveDoc(ModelDoc2 swModel, string filePath)
+        {
+            var candidateIds = FindLinkedCandidatesInDrawingViews(swModel);
+
+            var refDocs = FindReferencedDocsInDrawingViews(swModel);
+
+            LogLine("Drawing upload: view walk found " + candidateIds.Count + " linked candidate(s) and " + refDocs.Count + " total distinct referenced document(s) (see per-view lines above).");
+
+            // More documents shown than linked: blocked, except one document shown and none linked (offered below).
+            if (refDocs.Count > candidateIds.Count && !(refDocs.Count == 1 && candidateIds.Count == 0))
+            {
+                var unlinkedNames = new List<string>();
+                foreach (var refDocForCheck in refDocs)
+                {
+                    if (GetLinkedItemIdOn(refDocForCheck) == "")
+                    {
+                        var refTitle = refDocForCheck.GetPathName() ?? "";
+                        if (refTitle == "")
+                            refTitle = refDocForCheck.GetTitle();
+                        else
+                            refTitle = BaseNameFromPath(refTitle);
+                        unlinkedNames.Add(refTitle);
+                    }
+                }
+
+                var unlinkedList = "";
+                foreach (var unlinkedName in unlinkedNames)
+                    unlinkedList = unlinkedList + "- " + unlinkedName + "\r\n";
+
+                MsgBoxFront(T("Dwg_UnlinkedReferencesBlockedPrefix") + unlinkedNames.Count + T("Dwg_UnlinkedReferencesBlockedSuffix") + "\r\n\r\n" + unlinkedList,
+                    vbExclamation, T("AppTitle"));
+                LogLine("Drawing upload: blocked -- " + unlinkedNames.Count + " referenced document(s) not linked to any PDM item (alongside " + candidateIds.Count + " that are).");
+                return;
+            }
+
+            if (candidateIds.Count == 1)
+            {
+                var singleItem = FetchItemById(candidateIds[0]);
+                if (singleItem != null)
+                {
+                    UploadDrawingToItemNatively(swModel, filePath, singleItem);
+                    return;
+                }
+                // A stale link: on to the file name below.
+            }
+            else if (candidateIds.Count > 1)
+            {
+                AskBrowserWhichItemForDrawing(swModel, filePath, candidateIds);
+                return;
+            }
+
+            // The one document shown is not linked: offered to be sent first, then the drawing.
+            if (candidateIds.Count == 0 && refDocs.Count == 1)
+            {
+                var onlyRefDoc = refDocs[0];
+                var refDocType = onlyRefDoc.GetType();
+                if (refDocType == SW_DOC_PART || refDocType == SW_DOC_ASSEMBLY)
+                {
+                    if (MsgBoxFront(T("Dwg_ReferencedPartNotLinkedPrompt"), vbYesNo + vbQuestion, T("AppTitle")) == vbYes)
+                    {
+                        string refFilePath = "", refItemTypeGuess = "", refDefaultName = "";
+                        if (GetDocInfo(onlyRefDoc, ref refFilePath, ref refItemTypeGuess, ref refDefaultName))
+                        {
+                            var refResult = UploadPartOrAssemblyDoc(onlyRefDoc, refFilePath, refItemTypeGuess, refDefaultName);
+                            if (refResult != null)
+                            {
+                                var linkedItem = FetchItemById(Convert.ToString(refResult["itemId"], System.Globalization.CultureInfo.InvariantCulture));
+                                if (linkedItem != null)
+                                {
+                                    UploadDrawingToItemNatively(swModel, filePath, linkedItem);
+                                    return;
+                                }
+                            }
+                        }
+                        // Cancelled or failed in the part's own upload, which said why already.
+                        LogLine("Drawing upload: referenced part/assembly auto-upload did not complete -- done.");
+                        return;
+                    }
+                }
+            }
+
+            var fname = filePath.Substring(filePath.LastIndexOf('\\') + 1);
+
+            // VBScript.RegExp: \d and \s are ASCII only, as with ECMAScript.
+            var re = new System.Text.RegularExpressions.Regex(@"^[A-Za-z]*0*(\d+)\s*(?:\(|\.)", System.Text.RegularExpressions.RegexOptions.ECMAScript);
+            if (!re.IsMatch(fname))
+            {
+                MsgBoxFront(T("Dwg_CannotIdentifyItem"), vbExclamation, T("AppTitle"));
+                LogLine("Drawing upload: could not parse an item number out of \"" + fname + "\" -- done.");
+                return;
+            }
+
+            var m = re.Match(fname);
+            var itemNumber = int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+
+            object item = null;
+            var lookupErrNum = 0;
+            try { item = ApiGet("/items/by-number/" + itemNumber); }
+            catch (Exception e) { lookupErrNum = ErrNumber(e); }
+            if (item == null || lookupErrNum != 0)
+            {
+                if (lookupErrNum == ERR_AUTH)
+                {
+                    MsgBoxFront(T("SessionExpiredPrompt") + "\r\n\r\n" + T("RunLogPrefix") + LogFilePath(), vbExclamation, T("AppTitle"));
+                    SetSessionToken("");
+                }
+                else
+                {
+                    MsgBoxFront(T("Dwg_ItemNotFoundPrefix") + itemNumber + T("Dwg_ItemNotFoundSuffix"), vbExclamation, T("AppTitle"));
+                }
+                LogLine("Drawing upload: item #" + itemNumber + " lookup failed (err=" + lookupErrNum + ").");
+                return;
+            }
+
+            if (!FileNameMatchesRecord(fname, JsonGetString(item, "recordName")))
+            {
+                MsgBoxFront(T("Dwg_CannotIdentifyItem"), vbExclamation, T("AppTitle"));
+                LogLine("Drawing upload: \"" + fname + "\" is not the PDM record name of item #" + itemNumber + " -- done.");
+                return;
+            }
+
+            UploadDrawingToItemNatively(swModel, filePath, item);
+        }
+
+        /// The file name is exactly the item's record name (revision letter and extension aside), not just
+        /// something with the same number in it. An empty recordName (an older server): the number is enough.
+        private static bool FileNameMatchesRecord(string fname, string recordName)
+        {
+            if (recordName == "") return true;
+            var @base = fname;
+            if (@base.LastIndexOf('.') >= 0) @base = @base.Substring(0, @base.LastIndexOf('.'));
+            @base = System.Text.RegularExpressions.Regex.Replace(@base, @"\.[A-Za-z]+$", "");
+            return @base.Replace(" ", "").ToLowerInvariant() == recordName.Replace(" ", "").ToLowerInvariant();
+        }
+
+        /// The distinct item ids the drawing's views show, linked and still on the server; a stale link is
+        /// cleared and not counted.
+        private List<string> FindLinkedCandidatesInDrawingViews(ModelDoc2 swDraw)
+        {
+            var result = new List<string>();
+            var seen = new HashSet<string>();
+
+            View view = null;
+            ResumeNext(() => view = (View)(object)((DrawingDoc)swDraw).GetFirstView());
+            ModelDoc2 refDoc = null; // VBA's Dim in the loop: kept from the view before if reading fails
+            while (view != null)
+            {
+                var v = view;
+                ResumeNext(() => refDoc = v.ReferencedDocument);
+                if (refDoc != null)
+                {
+                    var linkedId = GetLinkedItemIdOn(refDoc);
+                    if (linkedId != "" && !seen.Contains(linkedId))
+                    {
+                        seen.Add(linkedId);
+                        if (ItemStillExists(linkedId))
+                        {
+                            result.Add(linkedId);
+                        }
+                        else
+                        {
+                            LogLine("Drawing upload: view's referenced document had a stale link to deleted item " + linkedId + " -- clearing it, treating as unlinked.");
+                            SetLinkedItemOn(refDoc, "", "", "");
+                        }
+                    }
+                }
+                View nextView = null;
+                ResumeNext(() => nextView = (View)(object)v.GetNextView());
+                view = nextView;
+            }
+
+            return result;
+        }
+
+        /// Every distinct document the drawing's views show, linked or not, by path (an unsaved one by
+        /// identity). One log line per view.
+        private List<ModelDoc2> FindReferencedDocsInDrawingViews(ModelDoc2 swDraw)
+        {
+            var result = new List<ModelDoc2>();
+            var seen = new HashSet<string>();
+
+            View view = null;
+            ResumeNext(() => view = (View)(object)((DrawingDoc)swDraw).GetFirstView());
+            var viewIndex = 0;
+            ModelDoc2 refDoc = null; // VBA's Dim in the loop: kept from the view before if reading fails
+            while (view != null)
+            {
+                var v = view;
+                viewIndex++;
+                var viewName = "";
+                ResumeNext(() => viewName = v.Name);
+
+                ResumeNext(() => refDoc = v.ReferencedDocument);
+                if (refDoc == null)
+                {
+                    LogLine("Drawing upload: view #" + viewIndex + " (\"" + viewName + "\") -- ReferencedDocument is Nothing.");
+                }
+                else
+                {
+                    var refKey = refDoc.GetPathName() ?? "";
+                    var refDisplayName = refKey;
+                    if (refKey == "")
+                    {
+                        // ObjPtr: the same document is the same object here.
+                        var same = result.FirstOrDefault(d => ReferenceEquals(d, refDoc));
+                        refKey = "objptr:" + (same != null ? result.IndexOf(same) : result.Count);
+                        var refTitleDiag = "";
+                        var r = refDoc;
+                        ResumeNext(() => refTitleDiag = r.GetTitle());
+                        refDisplayName = "(unsaved: " + refTitleDiag + ")";
+                    }
+                    LogLine("Drawing upload: view #" + viewIndex + " (\"" + viewName + "\") -- referenced document \"" + refDisplayName + "\", linked item id = \"" + GetLinkedItemIdOn(refDoc) + "\".");
+                    if (!seen.Contains(refKey))
+                    {
+                        seen.Add(refKey);
+                        result.Add(refDoc);
+                    }
+                }
+
+                View nextView = null;
+                ResumeNext(() => nextView = (View)(object)v.GetNextView());
+                view = nextView;
+            }
+
+            return result;
+        }
+
+        /// GET /items/{id}, or null on any failure (the caller falls back to the file name).
+        private object FetchItemById(string itemId)
+        {
+            object result = null;
+            ResumeNext(() => result = ApiGet("/items/" + itemId));
+            return result;
+        }
+
+        /// Several linked items: the browser asks which one (and whether to send a PDF).
+        private void AskBrowserWhichItemForDrawing(ModelDoc2 swModel, string filePath, List<string> candidateIds)
+        {
+            try
+            {
+                var ticket = NewGuid();
+
+                var url = BuildBrowserDrawingUrl(ticket, candidateIds);
+                OpenUrlInBrowser(url);
+
+                var ticketData = WaitForTicket(ticket, "/drawing-tickets/", cancellableFromBrowser: true);
+                if (ticketData == null)
+                {
+                    if (!gCancelledFromBrowser) MsgBoxFront(T("CancelledNothingSent"), vbInformation, T("AppTitle"));
+                    LogLine("Drawing upload: browser disambiguation cancelled/timed out -- done.");
+                    return;
+                }
+
+                var chosenItem = ApiGet("/items/" + JsonGetString(ticketData, "itemId", ""));
+                var pdf = JsonValue(ticketData, "exportPdf");
+                var exportPdfChoice = ticketData is Dictionary<string, object> td && td.ContainsKey("exportPdf") && CBool(pdf);
+
+                UploadDrawingToItem(swModel, filePath, chosenItem, exportPdfChoice);
+            }
+            catch (Exception e)
+            {
+                var number = ErrNumber(e);
+                LogLine("=== ERROR (" + number + "): " + e.Message + " ===");
+                if (number == ERR_AUTH)
+                {
+                    MsgBoxFront(T("SessionExpiredPrompt") + "\r\n\r\n" + T("RunLogPrefix") + LogFilePath(), vbExclamation, T("AppTitle"));
+                    SetSessionToken("");
+                }
+                else
+                {
+                    MsgBoxFront(T("ErrorPrefix") + e.Message + "\r\n\r\n" + T("RunLogPrefix") + LogFilePath(), vbCritical, T("AppTitle"));
+                }
+            }
+        }
+
+        /// One item found: the PDF asked here (No by default), then the upload.
+        private void UploadDrawingToItemNatively(ModelDoc2 swModel, string filePath, object item)
+        {
+            var nativeExportPdf = MsgBoxFront(T("ExportPdfPrompt"), vbYesNo + vbQuestion + vbDefaultButton2, T("AppTitle")) == vbYes;
+            UploadDrawingToItem(swModel, filePath, item, nativeExportPdf);
+        }
+
+        /// The drawing's title block comes from EasyPDM: only on a drawing that uses the EasyPDM sheet.
+        private static bool IsEasyPdmDrawing(ModelDoc2 swModel)
+        {
+            try
+            {
+                var mgr = swModel.Extension.CustomPropertyManager[""];
+                if (mgr.GetNames() is object[] names)
+                {
+                    foreach (var n in names)
+                        if (Convert.ToString(n, System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant() == "pdm_sheet_format") return true;
+                }
+            }
+            catch { /* On Error Resume Next */ }
+            var easyPdm = false;
+            Sheet sheet = null;
+            ResumeNext(() => sheet = (Sheet)(object)((DrawingDoc)swModel).GetCurrentSheet());
+            if (sheet != null)
+                ResumeNext(() => { if ((sheet.GetTemplateName() ?? "").IndexOf("EasyPDM_", StringComparison.OrdinalIgnoreCase) >= 0) easyPdm = true; });
+            return easyPdm;
+        }
+
+        private void FillDrawingSheet(ModelDoc2 swModel, string itemId)
+        {
+            if (!IsEasyPdmDrawing(swModel))
+            {
+                LogLine("Title block: not an EasyPDM sheet -- left as it is.");
+                return;
+            }
+            FillDrawingSheetOnEasyPdmSheet();
+        }
+
+        /// The tail of every drawing path: the item must be a part or an assembly; the drawing sent with
+        /// role "drawing", then its PDF if asked.
+        private void UploadDrawingToItem(ModelDoc2 swModel, string filePath, object item, bool exportPdf)
+        {
+            var itemNumber = JsonGetLong(item, "itemNumber", 0);
+
+            var itemType = JsonGetString(item, "itemType", "");
+            if (itemType != "part" && itemType != "assembly")
+            {
+                MsgBoxFront(T("Dwg_NotPartOrAssembly"), vbExclamation, T("AppTitle"));
+                LogLine("Drawing upload: item #" + itemNumber + " is a '" + itemType + "', not part/assembly -- done.");
+                return;
+            }
+
+            var itemId = JsonGetString(item, "id", "");
+            var name = JsonGetString(item, "fileName", "");
+            var revision = JsonGetLong(item, "revisionNumber", 1);
+
+            LogLine("Drawing upload: matched item #" + itemNumber + " (" + name + "), uploading as role=drawing.");
+
+            // The title block first, so the saved .SLDDRW and its PDF carry it.
+            FillDrawingSheet(swModel, itemId);
+
+            try
+            {
+                // The remembered folder, else the drawing's own, else ask.
+                var dwgFolder = GetDownloadFolder();
+                if (dwgFolder == "" && filePath.LastIndexOf('\\') >= 0) dwgFolder = filePath.Substring(0, filePath.LastIndexOf('\\'));
+                if (!IsAbsoluteFolder(dwgFolder + "\\")) dwgFolder = AskTargetFolder(T("PromptTargetFolder"), T("TitleTargetFolder"));
+                if (dwgFolder == "")
+                {
+                    LogLine("Drawing upload: no target folder -- done.");
+                    return;
+                }
+                var uploadOk = RenameAndUpload(swModel, filePath, itemId, itemNumber, name, revision, dwgFolder, "drawing");
+                if (uploadOk && exportPdf)
+                {
+                    UploadPdfAttachment(swModel, itemId, itemNumber, name, revision);
+                }
+                MsgBoxFront(T("Dwg_UploadedPrefix") + itemNumber + T("Dwg_UploadedSuffix"), vbInformation, T("AppTitle"));
+            }
+            catch (Exception e)
+            {
+                var number = ErrNumber(e);
+                LogLine("=== ERROR (" + number + "): " + e.Message + " ===");
+                if (number == ERR_AUTH)
+                {
+                    MsgBoxFront(T("SessionExpiredPrompt") + "\r\n\r\n" + T("RunLogPrefix") + LogFilePath(), vbExclamation, T("AppTitle"));
+                    SetSessionToken("");
+                }
+                else
+                {
+                    MsgBoxFront(T("ErrorPrefix") + e.Message + "\r\n\r\n" + T("RunLogPrefix") + LogFilePath(), vbCritical, T("AppTitle"));
+                }
+            }
+        }
+
+        /// The layout of an EasyPDM sheet (A3/A2/A1), for the server to stamp the PDF on release; "" otherwise.
+        private static string EasyPdmSheetLayout(ModelDoc2 swModel)
+        {
+            var layout = "";
+            try
+            {
+                if (!IsEasyPdmDrawing(swModel)) return "";
+                var sheet = (Sheet)(object)((DrawingDoc)swModel).GetCurrentSheet();
+                if (sheet == null) return "";
+                double w = 0, h = 0;
+                sheet.GetSize(ref w, ref h);
+                w *= 1000;
+                h *= 1000;
+                if (Math.Abs(w - 420) <= 3 && Math.Abs(h - 297) <= 3) layout = "easypdm-A3";
+                if (Math.Abs(w - 594) <= 3 && Math.Abs(h - 420) <= 3) layout = "easypdm-A2";
+                if (Math.Abs(w - 841) <= 3 && Math.Abs(h - 594) <= 3) layout = "easypdm-A1";
+            }
+            catch { /* On Error Resume Next */ }
+            return layout;
+        }
+
+        /// The drawing as PDF, role "pdf": only from a drawing (a model's PDF is a picture, not a drawing).
+        private void UploadPdfAttachment(ModelDoc2 swModel, string itemId, int itemNumber, string name, int revision)
+        {
+            if (swModel.GetType() != SW_DOC_DRAWING)
+            {
+                LogLine("PDF skipped for item " + itemId + ": a PDF is exported only from a drawing.");
+                return;
+            }
+
+            var tempPath = TempFolder() + "\\EasyPDM_pdf_" + TempStamp() + ".pdf";
+
+            int saveErrors = 0, saveWarnings = 0;
+            var saveOk = false;
+            ResumeNext(() => saveOk = swModel.Extension.SaveAs(tempPath, 0, SW_SAVE_AS_SILENT, null, ref saveErrors, ref saveWarnings));
+            if (!saveOk || !DirFinds(tempPath))
+            {
+                LogLine("PDF export failed for item " + itemId + " (SaveAs errors=" + saveErrors + ", warnings=" + saveWarnings + ").");
+                return;
+            }
+
+            var pdfDisplayName = "";
+            ResumeNext(() => pdfDisplayName = RecordNameFor(itemId, itemNumber, name) + "." + RevisionLabel(revision) + ".pdf");
+
+            // On an EasyPDM sheet the PDF carries its layout: the server stamps it on release.
+            var layout = "";
+            ResumeNext(() => layout = EasyPdmSheetLayout(swModel));
+            if (layout != "")
+                ResumeNext(() => ApiUploadFile("/items/" + itemId + "/attachments", tempPath, pdfDisplayName, "role", "pdf", "sheetLayout", layout));
+            else
+                ResumeNext(() => ApiUploadFile("/items/" + itemId + "/attachments", tempPath, pdfDisplayName, "role", "pdf"));
+            LogLine("Uploaded PDF attachment for item " + itemId + " as \"" + pdfDisplayName + "\" (from " + tempPath + ", sheet layout \"" + layout + "\").");
+
+            ResumeNext(() => File.Delete(tempPath));
         }
 
         // --- Entry point ---------------------------------------------------------------------------
