@@ -45,16 +45,18 @@ namespace EasyPDM.SolidWorksAddin
         private DocumentPanel _panel;
 
         // The commands: name, tooltip, callback and enable methods (called by SOLIDWORKS by name,
-        // so these methods must stay public), icon letter and colour.
-        internal static readonly (string Text, string Tip, string Callback, string Enable, string Letter, Color Colour)[] Commands =
+        // so these methods must stay public), icon letter and colour, and whether it is only a
+        // menu item (not on the toolbar and the CommandManager tab).
+        internal static readonly (string Text, string Tip, string Callback, string Enable, string Letter, Color Colour, bool MenuOnly)[] Commands =
         {
-            ("Upload", "Send the active document to EasyPDM", nameof(OnUpload), nameof(OnDocumentEnable), "U", Color.FromArgb(29, 78, 216)),
-            ("Download", "Download an item from EasyPDM with its components", nameof(OnDownload), "", "D", Color.FromArgb(21, 128, 61)),
-            ("Folder", "Choose the folder for downloaded and uploaded files", nameof(OnFolder), "", "F", Color.FromArgb(161, 98, 7)),
-            ("Lock", "Lock the active document's item for editing, or release your lock", nameof(OnLock), nameof(OnLockEnable), "L", Color.FromArgb(180, 83, 9)),
-            ("Report", "Report a problem with the active document's item, in the browser", nameof(OnReport), nameof(OnDocumentEnable), "!", Color.FromArgb(190, 18, 60)),
-            ("Log in/out", "Log in to EasyPDM (approved in the browser), or log out", nameof(OnAccount), nameof(OnAccountEnable), "A", Color.FromArgb(71, 85, 105)),
-            ("Panel", "Show the EasyPDM document panel", nameof(OnPanel), "", "P", Color.FromArgb(14, 116, 144)),
+            ("Upload", "Send the active document to EasyPDM", nameof(OnUpload), nameof(OnDocumentEnable), "U", Color.FromArgb(29, 78, 216), false),
+            ("Download", "Download an item from EasyPDM with its components", nameof(OnDownload), "", "D", Color.FromArgb(21, 128, 61), false),
+            ("Folder", "Choose the folder for downloaded and uploaded files", nameof(OnFolder), "", "F", Color.FromArgb(161, 98, 7), false),
+            ("Lock", "Lock the active document's item for editing, or release your lock", nameof(OnLock), nameof(OnLockEnable), "L", Color.FromArgb(180, 83, 9), false),
+            ("Report", "Report a problem with the active document's item, in the browser", nameof(OnReport), nameof(OnDocumentEnable), "!", Color.FromArgb(190, 18, 60), false),
+            ("Log in/out", "Log in to EasyPDM (approved in the browser), or log out", nameof(OnAccount), nameof(OnAccountEnable), "A", Color.FromArgb(71, 85, 105), false),
+            ("Panel", "Show the EasyPDM document panel", nameof(OnPanel), "", "P", Color.FromArgb(14, 116, 144), false),
+            ("Use macros", "Run the EasyPDM macros instead of the add-in's own code (checked: the macros run)", nameof(OnUseMacros), nameof(OnUseMacrosEnable), "M", Color.FromArgb(87, 83, 78), true),
         };
 
         public bool ConnectToSW(object ThisSW, int Cookie)
@@ -154,11 +156,11 @@ namespace EasyPDM.SolidWorksAddin
             group.IconList = icons.Strips;
             group.MainIconList = icons.Main;
 
-            var where = (int)(swCommandItemType_e.swMenuItem | swCommandItemType_e.swToolbarItem);
             var indices = new int[Commands.Length];
             for (var i = 0; i < Commands.Length; i++)
             {
                 var c = Commands[i];
+                var where = (int)(c.MenuOnly ? swCommandItemType_e.swMenuItem : swCommandItemType_e.swMenuItem | swCommandItemType_e.swToolbarItem);
                 indices[i] = group.AddCommandItem2(T(c.Text), -1, T(c.Tip), T(c.Text), i, c.Callback, c.Enable, ids[i], where);
             }
             group.HasToolbar = true;
@@ -169,13 +171,9 @@ namespace EasyPDM.SolidWorksAddin
             // CommandManager tab is a separate object, one per document type. SOLIDWORKS keeps a
             // tab between sessions (the user may have rearranged it), so an existing one is kept
             // unless the commands changed.
-            var commandIds = new int[indices.Length];
-            var textBelow = new int[indices.Length];
-            for (var i = 0; i < indices.Length; i++)
-            {
-                commandIds[i] = group.get_CommandID(indices[i]);
-                textBelow[i] = (int)swCommandTabButtonTextDisplay_e.swCommandTabButton_TextBelow;
-            }
+            var onTab = Enumerable.Range(0, indices.Length).Where(i => !Commands[i].MenuOnly).ToArray();
+            var commandIds = onTab.Select(i => group.get_CommandID(indices[i])).ToArray();
+            var textBelow = onTab.Select(i => (int)swCommandTabButtonTextDisplay_e.swCommandTabButton_TextBelow).ToArray();
             foreach (var docType in new[] { swDocumentTypes_e.swDocPART, swDocumentTypes_e.swDocASSEMBLY, swDocumentTypes_e.swDocDRAWING })
             {
                 var tab = _commands.GetCommandTab((int)docType, Title);
@@ -262,7 +260,7 @@ namespace EasyPDM.SolidWorksAddin
             var support = BrowserLoginSupported();
             Log.Line("Browser sign-in supported: " + (support?.ToString() ?? "server not reached"));
             if (support == false) return true; // a server before 0.9: the macro asks for a password
-            RunMacro("EasyPDMUpload.swp", "EasyPDMUpload", "LoginInBrowser");
+            RunMacroOrPort("EasyPDMUpload.swp", "EasyPDMUpload", "LoginInBrowser", () => new Port.EasyPDMUpload(_sw).LoginInBrowser());
             works = TokenWorks();
             Log.Line("After the browser sign-in, accepted: " + (works?.ToString() ?? "server not reached"));
             return works != false;
@@ -303,11 +301,21 @@ namespace EasyPDM.SolidWorksAddin
         public void OnAccount()
         {
             if (Settings.SignedIn)
-                RunMacro("EasyPDMUpload.swp", "EasyPDMUpload", "Logout");
+                RunMacroOrPort("EasyPDMUpload.swp", "EasyPDMUpload", "Logout", () => new Port.EasyPDMUpload(_sw).Logout());
             else
-                RunMacro("EasyPDMUpload.swp", "EasyPDMUpload", "LoginInBrowser");
+                RunMacroOrPort("EasyPDMUpload.swp", "EasyPDMUpload", "LoginInBrowser", () => new Port.EasyPDMUpload(_sw).LoginInBrowser());
             RefreshPanel();
         }
+
+        /// The "Use macros" menu item: checked while the EasyPDM macros run the commands, unchecked
+        /// while the add-in's own C# port of them does. Either way can be chosen at any time.
+        public void OnUseMacros()
+        {
+            Port.Engine.UseMacros = !Port.Engine.UseMacros;
+            Log.Line("Use macros: " + Port.Engine.UseMacros);
+        }
+
+        public int OnUseMacrosEnable() => Port.Engine.UseMacros ? 3 : 1;
 
         public void OnLock()
         {
@@ -443,6 +451,28 @@ namespace EasyPDM.SolidWorksAddin
             catch (Exception e)
             {
                 Tell(e.Message, swMessageBoxIcon_e.swMbStop);
+            }
+        }
+
+        /// The macro's procedure, or its C# port when the macros are not chosen ("Use macros"
+        /// unchecked). A command with no port yet passes none and runs as the macro either way.
+        private void RunMacroOrPort(string file, string module, string procedure, Action port)
+        {
+            if (port == null || Port.Engine.UseMacros)
+            {
+                RunMacro(file, module, procedure);
+                return;
+            }
+            Log.Line("Run C# " + module + "." + procedure);
+            try
+            {
+                port();
+            }
+            catch (Exception e)
+            {
+                // What VBA shows as a run-time error: the port does not catch more than the macro does.
+                Log.Line("C# " + module + "." + procedure + " failed: " + e);
+                Tell("EasyPDM: " + module + "." + procedure + ": " + e.Message, swMessageBoxIcon_e.swMbStop);
             }
         }
 

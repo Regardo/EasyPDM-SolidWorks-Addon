@@ -27,8 +27,14 @@ None of them is changed from here.
   - the custom properties `EasyPDM_ItemId`, `EasyPDM_ItemNumber`, `EasyPDM_ContentVersion`;
   - file names `number (name).REVISION.extension`;
   - the same requests to the EasyPDM server, in the same order.
-- **Macro or C#, per command.** While a command is being ported, a setting picks which one runs,
-  so both can be compared and the macro stays a way back.
+- **Macro or C#: the "Use macros" menu item.** One switch for the whole add-in, kept for good, not
+  only while porting: the person can go back to the macros at any time (`Addin/Port/Engine.cs`,
+  default: the macros). A command without a port yet runs as the macro either way
+  (`RunMacroOrPort` in `EasyPdmAddin.cs`).
+- **Where the port lives.** `Addin/Port/`: `Macro.cs` the code both macros share, one class per
+  macro (`EasyPDMUpload.cs`, later `EasyPDMDownload.cs`) for the rest, `VbaDialogs.cs` MsgBox and
+  InputBox as VBA shows them, `MacroTexts.cs` the macros' texts, generated from the `.bas` and
+  never edited by hand (Polish and German stay transliterated, exactly as in the macros).
 - **The C# logs like the macro.** Same lines for the same steps, so one operation run through the
   macro and through the C# can be compared log against log.
 - **Catching up with upstream.** The tag `fork-point` marks the upstream commit this fork started
