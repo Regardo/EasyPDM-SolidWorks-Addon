@@ -3,7 +3,8 @@
 // Ported in parts, in the order of main's own path. Done: what the add-in's Log in/out button runs
 // (LoginInBrowser, Logout); part 1, main with a part or an assembly that is not linked yet: the
 // browser's new item, the file saved under the PDM name and sent (RenameAndUpload), the progress list;
-// part 2, the STEP, the model picture and the 3D view sent with it.
+// part 2, the STEP, the model picture and the 3D view sent with it; part 3, an item that is already
+// there (PushToExistingItem: in work, released with a new revision, under review).
 // The procedures of the parts still to come stop with NotPortedYet; until all of them are done the add-in
 // runs Upload as the macro (Engine.UploadPortUnderWay).
 
@@ -77,8 +78,6 @@ namespace EasyPDM.SolidWorksAddin.Port
         private static Exception NotPortedYet(string procedure) =>
             new NotSupportedException(procedure + " is not ported to C# yet: Upload needs the macros (Tools > EasyPDM > Use macros).");
 
-        // Part 3.
-        private Dictionary<string, object> PushToExistingItem(ModelDoc2 swModel, string itemId, string filePath, string targetFolder) => throw NotPortedYet("PushToExistingItem");
         // Part 4.
         private bool ProcessAssemblyTree(ModelDoc2 topModel, List<(string ChildId, int Qty, bool Created)> edgesForTop, string targetFolder, List<string> lockedComponents) => throw NotPortedYet("ProcessAssemblyTree");
         // Part 5.
@@ -783,6 +782,95 @@ namespace EasyPDM.SolidWorksAddin.Port
             LogLine("Uploaded model image for item " + itemId + " as \"" + imageDisplayName + "\" (from " + tempPath + ").");
 
             ResumeNext(() => File.Delete(tempPath));
+        }
+
+        // --- Part 3: an item that is already there (PushToExistingItem) ------------------------------
+
+        /// The document as the current file of an existing part or assembly. Released: a new revision, with
+        /// consent and an optional comment, as in the web app. Under review: refused. Null when declined or
+        /// refused (already said why).
+        private Dictionary<string, object> PushToExistingItem(ModelDoc2 swModel, string itemId, string filePath, string targetFolder)
+        {
+            var item = ApiGet("/items/" + itemId);
+
+            var revision = JsonGetLong(item, "revisionNumber", 1);
+            if (revision == 0) revision = 1;
+            // Carried through to the result; "" when the revision returned has no label from the server.
+            var revisionLabelStr = JsonGetString(item, "revisionLabel", "");
+            var currentStatus = JsonGetString(item, "status", "");
+            var itemNumber = JsonGetLong(item, "itemNumber", 0);
+            var fileName = JsonGetString(item, "fileName", "");
+            LogLine("Attaching to existing item #" + itemNumber + " (id " + itemId + "), status \"" + currentStatus + "\", current revision " + revision);
+
+            // The server's own rule when it sends it; an older server: anything but "in work" is locked.
+            bool locked;
+            var lockedValue = JsonValue(item, "isLocked");
+            if (lockedValue != null)
+                locked = CBool(lockedValue);
+            else
+                locked = currentStatus != "" && currentStatus != "w_pracy";
+
+            var statusChanged = false;
+
+            if (currentStatus == "wydany")
+            {
+                var proceed = MsgBoxFront(T("ItemStatusReleasedPrefix") + itemNumber + T("ItemStatusReleasedSuffix"), vbYesNo + vbQuestion, T("TitleNewRevision"));
+                if (proceed != vbYes) return null;
+
+                var comment = InputBox(T("PromptRevisionComment"), T("TitleNewRevision"));
+
+                string statusBody;
+                if (comment.Trim(' ') != "")
+                    statusBody = "{\"status\":\"w_pracy\",\"comment\":" + JsonStr(comment) + "}";
+                else
+                    statusBody = "{\"status\":\"w_pracy\",\"comment\":null}";
+
+                var statusResult = ApiPatchJson("/items/" + itemId + "/status", statusBody);
+                var newRevision = JsonGetLong(statusResult, "revisionNumber", 0);
+                if (newRevision > 0)
+                {
+                    revision = newRevision;
+                    revisionLabelStr = JsonGetString(statusResult, "revisionLabel", "");
+                }
+                else
+                {
+                    revision = revision + 1;
+                    revisionLabelStr = ""; // no server-sent label matches this guessed value
+                }
+                statusChanged = true;
+            }
+            else if (locked)
+            {
+                // Under review: someone is reviewing it, so nothing is reverted or sent.
+                MsgBoxFront(T("UploadBlockedReviewPrefix") + itemNumber + T("UploadBlockedReviewSuffix"), vbExclamation, T("TitleUploadBlocked"));
+                return null;
+            }
+
+            Exception uploadError = null;
+            try { RenameAndUpload(swModel, filePath, itemId, itemNumber, fileName, revision, targetFolder); }
+            catch (Exception e) { uploadError = e; }
+
+            if (uploadError != null)
+            {
+                // The revision was already raised on the server and cannot be taken back: said so plainly.
+                if (statusChanged)
+                    throw new MacroError(ERR_API,
+                        T("ItemAlreadyChangedPart1") + itemNumber + T("ItemAlreadyChangedPart2") +
+                        revision + T("ItemAlreadyChangedPart3") +
+                        uploadError.Message + "\r\n\r\n" +
+                        T("ItemAlreadyChangedPart4"));
+                throw new MacroError(ERR_API, uploadError.Message);
+            }
+
+            if (revisionLabelStr == "") revisionLabelStr = RevisionLabel(revision);
+            return new Dictionary<string, object>
+            {
+                ["itemId"] = itemId,
+                ["itemNumber"] = itemNumber,
+                ["name"] = fileName,
+                ["revision"] = revision,
+                ["revisionLabel"] = revisionLabelStr,
+            };
         }
 
         // --- Structure in PDM (SyncStaleChildren) ----------------------------------------------------
