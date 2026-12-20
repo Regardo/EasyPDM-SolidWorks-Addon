@@ -163,7 +163,13 @@ Private Const SW_CUSTOM_INFO_TEXT As Long = 30              ' swCustomInfoType_e
 Private Const SW_CUSTOM_PROPERTY_REPLACE As Long = 2        ' swCustomPropertyAddOption_e.swCustomPropertyReplaceValue
 ' Bumped by hand on every change and written into the first log line, so a log shows at once
 ' whether the latest macro was imported or an older copy ran (happened twice in testing).
-Private Const MACRO_REVISION As String = "2026-12-18.1"
+Private Const MACRO_REVISION As String = "2026-12-20.1"
+' True makes every upload send the 3D view as STL instead of GLB: only to try the STL way on a
+' SolidWorks whose GLB export works. Always False in a release.
+Private Const MESH_TEST_STL As Boolean = False
+' A GLB with less geometry than this many bytes is compared with an STL of the same model -- see
+' UploadMeshAttachment. A larger one is taken as it is, without the cost of a second export.
+Private Const MESH_SMALL_GLB As Long = 8000
 Private Const SW_SAVE_AS_SILENT As Long = 1                 ' swSaveAsOptions_e.swSaveAsOptions_Silent -- UNVERIFIED against a
                                                              ' live SolidWorks install, confirm on first real test (see
                                                              ' UploadStepAttachment).
@@ -213,11 +219,12 @@ Private gLockedShown As Boolean
 ' Czy ten bieg zalozyl juz liste postepu (zob. ProgressStart) -- pojedyncza czesc nie
 ' przechodzi przez drzewo zlozenia, wiec main zaklada wtedy liste z jedna pozycja.
 Private gProgressStarted As Boolean
-' A server that refused the 3D view's mesh once in this run (older than EasyPDM 26.12.1 -- for an STL,
-' the release after it -- or an
-' allow-list of file types without .glb/.stl) -- the remaining files skip exporting one.
+' A server that refused the 3D view's GLB once in this run (older than EasyPDM 26.12.1, or an
+' allow-list of file types without .glb) -- the remaining files skip exporting a 3D model.
 ' Reset at the start of every run, like the flags above.
 Private gMeshRefused As Boolean
+' The same for STL alone: a server may take .glb and not .stl, and the models sent as GLB still go.
+Private gStlRefused As Boolean
 ' Uzytkownik kliknal "Anuluj" w panelu postepu -- zob. TransferCancelled. Zerowana na
 ' starcie main: zmienne modulu VBA potrafia przezyc miedzy uruchomieniami makra, a
 ' pozostawiona tu prawda zatrzymywalaby kazdy kolejny bieg, zanim by ruszyl.
@@ -3500,16 +3507,20 @@ End Sub
 ' First as GLB -- SolidWorks' Extended Reality export (File > Save As > .glb, SolidWorks 2019 and
 ' later; newer versions may compress it with Draco, which the web app also reads). If that Save
 ' As fails (an older SolidWorks, or the format not reachable this way), as STL, which every
-' SolidWorks writes and the server turns into a GLB (StlToGlb.cs, in the EasyPDM release after
-' 26.12.1).
+' SolidWorks writes and the server turns into a GLB (StlToGlb.cs, EasyPDM 26.12.6).
+'
+' A SaveAs that reports success proves nothing about the GLB: SolidWorks 2025 was seen to write
+' 3.8 kB for parts whose STEP has 1-2 MB, and the web app could not load them (issue #3). So the
+' file is looked into (GlbGeometryBytes), and a small one is also compared with an STL of the same
+' model: a real model cannot have more triangles than its GLB has bytes of geometry, not even
+' Draco-compressed. A plain plate stays a GLB, which keeps its colours; a hollow file does not.
 '
 ' Tolerant like UploadStepAttachment: the real upload is done by now, so a failed export only
 ' means no 3D view. A refused upload (an older server, or an allow-list without the file type)
-' is logged once and the rest of the run skips the export.
+' is logged once and the rest of the run skips that format (both, when it was the GLB).
 '
-' UNVERIFIED against a live SolidWorks install -- confirm on the first real run:
-'   - that IModelDocExtension.SaveAs to a ".glb" path picks the Extended Reality exporter, as
-'     the same call does for ".step" and ".png" (the log says which format was used);
+' SaveAs to a ".glb" path was confirmed on a live SolidWorks 2024, for a part and an assembly.
+' UNVERIFIED for STL -- confirm on the first real run:
 '   - that an assembly's STL is one file (SolidWorks' STL option "Save all components of an
 '     assembly in a single file"); with separate files the Dir check below finds none, the
 '     STL step logs a failure and the assembly simply has no 3D view.
@@ -3520,28 +3531,44 @@ Sub UploadMeshAttachment(ByVal swModel As Object, ByVal itemId As String, ByVal 
     Dim tempBase As String
     tempBase = Environ$("TEMP") & "\EasyPDM_mesh_" & Format(Now, "yyyymmddhhnnss") & CStr(Int(Rnd * 100000))
 
-    Dim meshPath As String, meshExt As String
-    Dim saveErrors As Long, saveWarnings As Long
-    Dim saveOk As Boolean
-    meshPath = ""
+    Dim glbPath As String, stlPath As String
+    Dim geometryBytes As Long, triangles As Long
+    glbPath = ""
+    stlPath = ""
+    geometryBytes = 0
+    If Not MESH_TEST_STL Then glbPath = ExportMesh(swModel, itemId, tempBase & ".glb")
+    If glbPath <> "" Then
+        geometryBytes = GlbGeometryBytes(glbPath)
+        If geometryBytes = 0 Then LogLine "3D view: the GLB SolidWorks wrote for item " & itemId & " has no geometry (" & FileLen(glbPath) & " bytes)."
+    End If
 
-    Dim formats(0 To 1) As String
-    formats(0) = "glb"
-    formats(1) = "stl"
-    Dim i As Long
-    For i = 0 To 1
-        Err.Clear
-        saveErrors = 0
-        saveWarnings = 0
-        saveOk = swModel.Extension.SaveAs(tempBase & "." & formats(i), 0, SW_SAVE_AS_SILENT, Nothing, saveErrors, saveWarnings)
-        If saveOk And Err.Number = 0 And Dir(tempBase & "." & formats(i)) <> "" Then
-            meshPath = tempBase & "." & formats(i)
-            meshExt = formats(i)
-            Exit For
+    If geometryBytes < MESH_SMALL_GLB And Not gStlRefused Then
+        stlPath = ExportMesh(swModel, itemId, tempBase & ".stl")
+        If stlPath <> "" Then
+            triangles = StlTriangles(stlPath)
+            If geometryBytes > 0 And triangles <= geometryBytes Then
+                Kill stlPath
+                stlPath = ""
+            ElseIf geometryBytes > 0 Then
+                LogLine "3D view: the GLB for item " & itemId & " has " & geometryBytes & " bytes of geometry for about " & triangles & " triangles -- incomplete, sending the STL."
+            End If
         End If
-        LogLine "3D view: " & UCase(formats(i)) & " export failed for item " & itemId & " (SaveAs errors=" & saveErrors & ", warnings=" & saveWarnings & ", err=" & Err.Number & ")."
-    Next i
-    If meshPath = "" Then Exit Sub
+    End If
+
+    Dim meshPath As String, meshExt As String
+    meshPath = ""
+    If stlPath <> "" Then
+        meshPath = stlPath
+        meshExt = "stl"
+    ElseIf geometryBytes > 0 Then
+        meshPath = glbPath
+        meshExt = "glb"
+    End If
+    If glbPath <> "" And glbPath <> meshPath Then Kill glbPath
+    If meshPath = "" Then
+        LogLine "3D view: no usable 3D model for item " & itemId & " -- the item keeps its picture only."
+        Exit Sub
+    End If
 
     Dim meshDisplayName As String
     meshDisplayName = RecordNameFor(itemId, itemNumber, name) & "." & RevisionLabel(revision) & "." & meshExt
@@ -3549,8 +3576,8 @@ Sub UploadMeshAttachment(ByVal swModel As Object, ByVal itemId As String, ByVal 
     Err.Clear
     ApiUploadFile "/items/" & itemId & "/attachments", meshPath, meshDisplayName, "role", "mesh"
     If Err.Number <> 0 Then
-        gMeshRefused = True
-        LogLine "3D view: the server did not take the " & UCase(meshExt) & " (" & Err.Description & ") -- it needs EasyPDM 26.12.1 or later for a GLB, the release after it for an STL, and ." & meshExt & " among its allowed file types if it has a list. No more 3D models in this run."
+        If meshExt = "stl" Then gStlRefused = True Else gMeshRefused = True
+        LogLine "3D view: the server did not take the " & UCase(meshExt) & " (" & Err.Description & ") -- it needs EasyPDM 26.12.1 or later for a GLB, 26.12.6 for an STL, and ." & meshExt & " among its allowed file types if it has a list. No more of them in this run."
     Else
         LogLine "Uploaded the 3D view's mesh for item " & itemId & " as """ & meshDisplayName & """ (" & UCase(meshExt) & ", " & FileLen(meshPath) & " bytes)."
     End If
@@ -3558,6 +3585,78 @@ Sub UploadMeshAttachment(ByVal swModel As Object, ByVal itemId As String, ByVal 
     Kill meshPath
     On Error GoTo 0
 End Sub
+
+' Saves swModel to filePath, whose extension picks the format; returns the path, or "" when
+' nothing was written (the log says why).
+Private Function ExportMesh(ByVal swModel As Object, ByVal itemId As String, ByVal filePath As String) As String
+    On Error Resume Next
+    Dim saveErrors As Long, saveWarnings As Long
+    Dim saveOk As Boolean, errNumber As Long
+    ExportMesh = ""
+    saveOk = False
+    saveOk = swModel.Extension.SaveAs(filePath, 0, SW_SAVE_AS_SILENT, Nothing, saveErrors, saveWarnings)
+    errNumber = Err.Number
+    Err.Clear
+    If saveOk And errNumber = 0 And Dir(filePath) <> "" Then
+        ExportMesh = filePath
+    Else
+        LogLine "3D view: " & UCase(Right(filePath, 3)) & " export failed for item " & itemId & " (SaveAs errors=" & saveErrors & ", warnings=" & saveWarnings & ", err=" & errNumber & ")."
+    End If
+End Function
+
+' How many bytes of geometry a GLB carries, 0 when the web app could show nothing from it: not a
+' glTF 2.0 binary, cut short, no vertex positions in its description, or no binary part (geometry
+' left in a separate file, which is not uploaded). A GLB is a 12-byte header, then the description
+' (JSON) and the binary part, each behind its length and type.
+Private Function GlbGeometryBytes(ByVal filePath As String) As Long
+    Dim fileNum As Integer
+    Dim magic As Long, jsonLength As Long, binLength As Long, binType As Long
+    Dim json() As Byte
+    GlbGeometryBytes = 0
+    On Error GoTo Failed
+    fileNum = FreeFile
+    Open filePath For Binary Access Read As #fileNum
+    If LOF(fileNum) < 28 Then GoTo Done
+    Get #fileNum, 1, magic
+    If magic <> &H46546C67 Then GoTo Done                                  ' "glTF"
+    Get #fileNum, 13, jsonLength
+    If jsonLength <= 0 Or jsonLength > LOF(fileNum) - 28 Then GoTo Done    ' no room for a binary part
+    ReDim json(0 To jsonLength - 1)
+    Get #fileNum, 21, json
+    If InStr(1, StrConv(json, vbUnicode), """POSITION""", vbBinaryCompare) = 0 Then GoTo Done
+    Get #fileNum, 21 + jsonLength, binLength
+    Get #fileNum, 25 + jsonLength, binType
+    If binType <> &H4E4942 Then GoTo Done                                  ' "BIN"
+    If binLength <= 0 Or binLength > LOF(fileNum) - 28 - jsonLength Then GoTo Done
+    GlbGeometryBytes = binLength
+Done:
+    Close #fileNum
+    Exit Function
+Failed:
+    GlbGeometryBytes = 0
+    Resume CloseFailed
+CloseFailed:
+    On Error Resume Next
+    Close #fileNum
+End Function
+
+' Triangles in an STL: exact for a binary one (an 80-byte header, the count, 50 bytes each), about
+' right for a text one (some 250 bytes each).
+Private Function StlTriangles(ByVal filePath As String) As Long
+    Dim fileNum As Integer
+    Dim count As Long
+    On Error Resume Next
+    StlTriangles = 0
+    fileNum = FreeFile
+    Open filePath For Binary Access Read As #fileNum
+    If LOF(fileNum) >= 84 Then Get #fileNum, 81, count
+    If 84# + 50# * count = LOF(fileNum) Then
+        StlTriangles = count
+    Else
+        StlTriangles = LOF(fileNum) \ 250
+    End If
+    Close #fileNum
+End Function
 
 ' Zapisuje widok modelu do PNG i wysyla go jako zalacznik role="image" -- to JEST podglad
 ' modelu pokazywany w aplikacji. Wczesniej aplikacja renderowala w przegladarce sam plik STEP
@@ -5063,6 +5162,7 @@ Function UploadPartOrAssemblyDoc(ByVal swModel As Object, ByVal filePath As Stri
     gLockedShown = False
     gProgressStarted = False
     gMeshRefused = False
+    gStlRefused = False
     If itemTypeGuess = "assembly" Then
         If ProcessAssemblyTree(swModel, edgesForTop, targetFolder, lockedComponents) Then
             LogLine "Cancelled during assembly tree processing -- done."
