@@ -1,8 +1,9 @@
 // The C# port of EasyPDMUpload.bas, procedure by procedure; the code both macros share is in Macro.cs.
 //
 // Ported in parts, in the order of main's own path. Done: what the add-in's Log in/out button runs
-// (LoginInBrowser, Logout) and part 1, main with a part or an assembly that is not linked yet: the
-// browser's new item, the file saved under the PDM name and sent (RenameAndUpload), the progress list.
+// (LoginInBrowser, Logout); part 1, main with a part or an assembly that is not linked yet: the
+// browser's new item, the file saved under the PDM name and sent (RenameAndUpload), the progress list;
+// part 2, the STEP, the model picture and the 3D view sent with it.
 // The procedures of the parts still to come stop with NotPortedYet; until all of them are done the add-in
 // runs Upload as the macro (Engine.UploadPortUnderWay).
 
@@ -40,6 +41,16 @@ namespace EasyPDM.SolidWorksAddin.Port
         private const int SW_SAVE_AS_SILENT = 1;
         private const string MACRO_REVISION = "2026-12-20.1";
         private const string TOP_DOCUMENT_PROGRESS_KEY = "__top__";
+        private const bool MESH_TEST_STL = false;
+        private const long MESH_SMALL_GLB = 8000;
+        // System colours and the background appearance of the view, as the macro read them on a live
+        // SOLIDWORKS (see the macro's comments): set for the model picture and put back right after.
+        private const int SW_SYSCOLOR_VIEWPORT_BACKGROUND = 99;
+        private const int SW_SYSCOLOR_TOP_GRADIENT = 100;
+        private const int SW_SYSCOLOR_BOTTOM_GRADIENT = 101;
+        private const int SW_SCREENSHOT_BACKGROUND = 3355443; // RGB(51, 51, 51)
+        private const int SW_SYSPREF_BACKGROUND_APPEARANCE = 305;
+        private const int SW_BACKGROUND_APPEARANCE_PLAIN = 0;
 
         // The macro's module variables. A run is one instance here; VBA resets those the run needs reset.
         private string gRunId = "";
@@ -47,10 +58,10 @@ namespace EasyPDM.SolidWorksAddin.Port
         private string gTopPresetItemId = "";
         private bool gTopPresetStep;
         private bool gLockedShown;
-#pragma warning disable CS0414 // reset by UploadPartOrAssemblyDoc as in the macro; read by parts 2 and 4, not ported yet
-        private bool gTopPresetPdf;
         private bool gMeshRefused;
         private bool gStlRefused;
+#pragma warning disable CS0414 // reset by UploadPartOrAssemblyDoc as in the macro; read by part 4, not ported yet
+        private bool gTopPresetPdf;
 #pragma warning restore CS0414
 
         private static readonly Random Rnd = new Random();
@@ -66,8 +77,6 @@ namespace EasyPDM.SolidWorksAddin.Port
         private static Exception NotPortedYet(string procedure) =>
             new NotSupportedException(procedure + " is not ported to C# yet: Upload needs the macros (Tools > EasyPDM > Use macros).");
 
-        // Part 2.
-        private void UploadStepAttachment(ModelDoc2 swModel, string itemId, int itemNumber, string name, int revision) => throw NotPortedYet("UploadStepAttachment");
         // Part 3.
         private Dictionary<string, object> PushToExistingItem(ModelDoc2 swModel, string itemId, string filePath, string targetFolder) => throw NotPortedYet("PushToExistingItem");
         // Part 4.
@@ -109,6 +118,23 @@ namespace EasyPDM.SolidWorksAddin.Port
             if (e is UnauthorizedAccessException) return 70;
             if (e is IOException && ((e.HResult & 0xFFFF) == 32 || (e.HResult & 0xFFFF) == 33)) return 70; // sharing / lock violation
             return 75;
+        }
+
+        /// One statement under the macro's On Error Resume Next: a failure is skipped and the next one runs.
+        private static void ResumeNext(Action statement)
+        {
+            try { statement(); } catch { /* On Error Resume Next */ }
+        }
+
+        /// Environ$("TEMP"), as the macro writes it into its log (often the short 8.3 form).
+        private static string TempFolder() => System.Environment.GetEnvironmentVariable("TEMP") ?? Path.GetTempPath().TrimEnd('\\');
+
+        /// Format(Now, "yyyymmddhhnnss") & CStr(Int(Rnd * 100000)): the macro's temporary file names.
+        private static string TempStamp()
+        {
+            int random;
+            lock (Rnd) random = Rnd.Next(100000);
+            return DateTime.Now.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + random;
         }
 
         /// VBA's Dir(path) <> "": the file exists and is not hidden or a system file.
@@ -164,9 +190,7 @@ namespace EasyPDM.SolidWorksAddin.Port
         /// Plain HTTP upload (multipart/form-data): up to two plain fields before the file.
         private object ApiUploadFile(string path, string filePath, string overrideFilename = "", string extraFieldName = "", string extraFieldValue = "", string extraFieldName2 = "", string extraFieldValue2 = "")
         {
-            int random;
-            lock (Rnd) random = Rnd.Next(100000);
-            var boundary = "----EasyPDMBoundary" + DateTime.Now.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + random;
+            var boundary = "----EasyPDMBoundary" + TempStamp();
             var fileName = overrideFilename != "" ? overrideFilename : filePath.Substring(filePath.LastIndexOf('\\') + 1);
 
             var head = "";
@@ -527,6 +551,238 @@ namespace EasyPDM.SolidWorksAddin.Port
             else
                 ApiUploadFile("/items/" + itemId + "/attachments", filePath, newFilename, "role", role);
             return true;
+        }
+
+        // --- Part 2: what goes with the CAD file (STEP, the model picture, the 3D view) -----------------
+        // Each of these runs under On Error Resume Next as a whole in the macro: by now the CAD file is on the
+        // server, and a failed export must not look like a failed upload.
+
+        private void UploadStepAttachment(ModelDoc2 swModel, string itemId, int itemNumber, string name, int revision)
+        {
+            var tempPath = TempFolder() + "\\EasyPDM_step_" + TempStamp() + ".step";
+
+            int saveErrors = 0, saveWarnings = 0;
+            var saveOk = false;
+            ResumeNext(() => saveOk = swModel.Extension.SaveAs(tempPath, 0, SW_SAVE_AS_SILENT, null, ref saveErrors, ref saveWarnings));
+            if (!saveOk || !DirFinds(tempPath))
+            {
+                LogLine("STEP export failed for item " + itemId + " (SaveAs errors=" + saveErrors + ", warnings=" + saveWarnings + ").");
+                return;
+            }
+
+            var stepDisplayName = RecordNameFor(itemId, itemNumber, name) + "." + RevisionLabel(revision) + ".step";
+
+            ResumeNext(() => ApiUploadFile("/items/" + itemId + "/attachments", tempPath, stepDisplayName, "role", "step"));
+            LogLine("Uploaded STEP attachment for item " + itemId + " as \"" + stepDisplayName + "\" (from " + tempPath + ").");
+
+            ResumeNext(() => File.Delete(tempPath));
+
+            // The picture and the 3D view go with the STEP only, and the server deletes them with it.
+            ResumeNext(() => UploadModelImageAttachment(swModel, itemId, itemNumber, name, revision));
+            ResumeNext(() => UploadMeshAttachment(swModel, itemId, itemNumber, name, revision));
+        }
+
+        /// The light model for EasyPDM's 3D view: a GLB, or an STL when SOLIDWORKS wrote a GLB without
+        /// (all of) the model in it, or could not write one; role "mesh".
+        private void UploadMeshAttachment(ModelDoc2 swModel, string itemId, int itemNumber, string name, int revision)
+        {
+            if (gMeshRefused) return;
+
+            var tempBase = TempFolder() + "\\EasyPDM_mesh_" + TempStamp();
+
+            string glbPath = "", stlPath = "";
+            long geometryBytes = 0, triangles = 0;
+            if (!MESH_TEST_STL) glbPath = ExportMesh(swModel, itemId, tempBase + ".glb");
+            if (glbPath != "")
+            {
+                geometryBytes = GlbGeometryBytes(glbPath);
+                if (geometryBytes == 0) ResumeNext(() => LogLine("3D view: the GLB SolidWorks wrote for item " + itemId + " has no geometry (" + new FileInfo(glbPath).Length + " bytes)."));
+            }
+
+            if (geometryBytes < MESH_SMALL_GLB && !gStlRefused)
+            {
+                stlPath = ExportMesh(swModel, itemId, tempBase + ".stl");
+                if (stlPath != "")
+                {
+                    triangles = StlTriangles(stlPath);
+                    if (geometryBytes > 0 && triangles <= geometryBytes)
+                    {
+                        var drop = stlPath;
+                        ResumeNext(() => File.Delete(drop));
+                        stlPath = "";
+                    }
+                    else if (geometryBytes > 0)
+                    {
+                        LogLine("3D view: the GLB for item " + itemId + " has " + geometryBytes + " bytes of geometry for about " + triangles + " triangles -- incomplete, sending the STL.");
+                    }
+                }
+            }
+
+            string meshPath = "", meshExt = "";
+            if (stlPath != "")
+            {
+                meshPath = stlPath;
+                meshExt = "stl";
+            }
+            else if (geometryBytes > 0)
+            {
+                meshPath = glbPath;
+                meshExt = "glb";
+            }
+            if (glbPath != "" && glbPath != meshPath) ResumeNext(() => File.Delete(glbPath));
+            if (meshPath == "")
+            {
+                LogLine("3D view: no usable 3D model for item " + itemId + " -- the item keeps its picture only.");
+                return;
+            }
+
+            var meshDisplayName = RecordNameFor(itemId, itemNumber, name) + "." + RevisionLabel(revision) + "." + meshExt;
+
+            string uploadError = null;
+            try { ApiUploadFile("/items/" + itemId + "/attachments", meshPath, meshDisplayName, "role", "mesh"); }
+            catch (Exception e) { uploadError = e.Message; }
+            if (uploadError != null)
+            {
+                if (meshExt == "stl") gStlRefused = true; else gMeshRefused = true;
+                LogLine("3D view: the server did not take the " + meshExt.ToUpperInvariant() + " (" + uploadError + ") -- it needs EasyPDM 26.12.1 or later for a GLB, 26.12.6 for an STL, and ." + meshExt + " among its allowed file types if it has a list. No more of them in this run.");
+            }
+            else
+            {
+                ResumeNext(() => LogLine("Uploaded the 3D view's mesh for item " + itemId + " as \"" + meshDisplayName + "\" (" + meshExt.ToUpperInvariant() + ", " + new FileInfo(meshPath).Length + " bytes)."));
+            }
+
+            ResumeNext(() => File.Delete(meshPath));
+        }
+
+        /// Saves swModel to filePath, whose extension picks the format; the path, or "" when nothing was
+        /// written (the log says why).
+        private string ExportMesh(ModelDoc2 swModel, string itemId, string filePath)
+        {
+            int saveErrors = 0, saveWarnings = 0, errNumber = 0;
+            var saveOk = false;
+            try { saveOk = swModel.Extension.SaveAs(filePath, 0, SW_SAVE_AS_SILENT, null, ref saveErrors, ref saveWarnings); }
+            catch (Exception e) { errNumber = ErrNumber(e); }
+            if (saveOk && errNumber == 0 && DirFinds(filePath)) return filePath;
+            LogLine("3D view: " + filePath.Substring(filePath.Length - 3).ToUpperInvariant() + " export failed for item " + itemId + " (SaveAs errors=" + saveErrors + ", warnings=" + saveWarnings + ", err=" + errNumber + ").");
+            return "";
+        }
+
+        /// How many bytes of geometry a GLB carries; 0 when the web app could show nothing from it (not a
+        /// glTF 2.0 binary, cut short, no vertex positions, or no binary part).
+        private static long GlbGeometryBytes(string filePath)
+        {
+            try
+            {
+                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var r = new BinaryReader(fs))
+                {
+                    var length = fs.Length;
+                    if (length < 28) return 0;
+                    if (r.ReadInt32() != 0x46546C67) return 0;                         // "glTF"
+                    fs.Position = 12;
+                    var jsonLength = r.ReadInt32();
+                    if (jsonLength <= 0 || jsonLength > length - 28) return 0;         // no room for a binary part
+                    fs.Position = 20;
+                    var json = r.ReadBytes(jsonLength);
+                    if (System.Text.Encoding.Default.GetString(json).IndexOf("\"POSITION\"", StringComparison.Ordinal) < 0) return 0;
+                    fs.Position = 20 + jsonLength;
+                    var binLength = r.ReadInt32();
+                    var binType = r.ReadInt32();
+                    if (binType != 0x4E4942) return 0;                                  // "BIN"
+                    if (binLength <= 0 || binLength > length - 28 - jsonLength) return 0;
+                    return binLength;
+                }
+            }
+            catch { return 0; }
+        }
+
+        /// Triangles in an STL: exact for a binary one (an 80-byte header, the count, 50 bytes each), about
+        /// right for a text one (some 250 bytes each).
+        private static long StlTriangles(string filePath)
+        {
+            try
+            {
+                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    var length = fs.Length;
+                    var count = 0;
+                    if (length >= 84)
+                    {
+                        fs.Position = 80;
+                        count = new BinaryReader(fs).ReadInt32();
+                    }
+                    return 84.0 + 50.0 * count == length ? count : length / 250;
+                }
+            }
+            catch { return 0; }
+        }
+
+        /// The model's picture for EasyPDM (role "image"): isometric, fitted, on a plain dark background, of
+        /// this document's own window, which is made active for it and the one before put back.
+        private void UploadModelImageAttachment(ModelDoc2 swModel, string itemId, int itemNumber, string name, int revision)
+        {
+            var prevActiveTitle = "";
+            ResumeNext(() => { if ((object)swApp.ActiveDoc is ModelDoc2 a) prevActiveTitle = a.GetTitle(); });
+            var thisTitle = "";
+            ResumeNext(() => thisTitle = swModel.GetTitle());
+            var activateErrors = 0;
+            if (thisTitle != "" && thisTitle != prevActiveTitle)
+                ResumeNext(() => swApp.ActivateDoc2(thisTitle, true, ref activateErrors));
+
+            ResumeNext(() => swModel.ShowNamedView2("*Isometric", -1));
+            ResumeNext(() => swModel.ViewZoomtofit2());
+
+            // The background appearance first: while it shows the document's scene the colours do nothing.
+            var bgPref = new[] { SW_SYSPREF_BACKGROUND_APPEARANCE, SW_SYSCOLOR_VIEWPORT_BACKGROUND, SW_SYSCOLOR_TOP_GRADIENT, SW_SYSCOLOR_BOTTOM_GRADIENT };
+            var bgWant = new[] { SW_BACKGROUND_APPEARANCE_PLAIN, SW_SCREENSHOT_BACKGROUND, SW_SCREENSHOT_BACKGROUND, SW_SCREENSHOT_BACKGROUND };
+            var bgPrev = new int[4];
+            var bgChanged = new bool[4];
+            for (int bgIndex = 0; bgIndex < 4; bgIndex++)
+            {
+                try
+                {
+                    bgPrev[bgIndex] = swApp.GetUserPreferenceIntegerValue(bgPref[bgIndex]);
+                    try
+                    {
+                        swApp.SetUserPreferenceIntegerValue(bgPref[bgIndex], bgWant[bgIndex]);
+                        bgChanged[bgIndex] = true;
+                    }
+                    catch { bgChanged[bgIndex] = false; }
+                }
+                catch { /* not readable: left alone */ }
+            }
+
+            ResumeNext(() => swModel.GraphicsRedraw2());
+
+            var tempPath = TempFolder() + "\\EasyPDM_img_" + TempStamp() + ".png";
+
+            int saveErrors = 0, saveWarnings = 0;
+            var saveOk = false;
+            ResumeNext(() => saveOk = swModel.Extension.SaveAs(tempPath, 0, SW_SAVE_AS_SILENT, null, ref saveErrors, ref saveWarnings));
+
+            // Put back before anything else, even when the export failed.
+            for (int bgIndex = 0; bgIndex < 4; bgIndex++)
+            {
+                var i = bgIndex;
+                if (bgChanged[i]) ResumeNext(() => swApp.SetUserPreferenceIntegerValue(bgPref[i], bgPrev[i]));
+            }
+            ResumeNext(() => swModel.GraphicsRedraw2());
+
+            if (prevActiveTitle != "" && prevActiveTitle != thisTitle)
+                ResumeNext(() => swApp.ActivateDoc2(prevActiveTitle, true, ref activateErrors));
+
+            if (!saveOk || !DirFinds(tempPath))
+            {
+                LogLine("Model image export failed for item " + itemId + " (SaveAs errors=" + saveErrors + ", warnings=" + saveWarnings + ").");
+                return;
+            }
+
+            var imageDisplayName = RecordNameFor(itemId, itemNumber, name) + "." + RevisionLabel(revision) + ".png";
+
+            ResumeNext(() => ApiUploadFile("/items/" + itemId + "/attachments", tempPath, imageDisplayName, "role", "image"));
+            LogLine("Uploaded model image for item " + itemId + " as \"" + imageDisplayName + "\" (from " + tempPath + ").");
+
+            ResumeNext(() => File.Delete(tempPath));
         }
 
         // --- Structure in PDM (SyncStaleChildren) ----------------------------------------------------
