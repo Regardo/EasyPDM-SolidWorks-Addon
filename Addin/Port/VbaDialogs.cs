@@ -28,8 +28,9 @@ namespace EasyPDM.SolidWorksAddin.Port
 
         private static string Left(string s, int length) => s.Length > length ? s.Substring(0, length) : s;
 
-        /// VBA's InputBox(prompt, title, default): the text typed, "" for Cancel or the close box.
-        public static string InputBox(string prompt, string title, string defaultText = "")
+        /// VBA's InputBox(prompt, title, default): the text typed, "" for Cancel or the close box. Its
+        /// Cancel button reads as VBA's unless told otherwise (Ukrainian, which the macros do not have).
+        public static string InputBox(string prompt, string title, string defaultText = "", string cancel = "Cancel")
         {
             string result = "";
             DialogProc proc = (hwnd, msg, wParam, lParam) =>
@@ -60,7 +61,7 @@ namespace EasyPDM.SolidWorksAddin.Port
                 }
                 return IntPtr.Zero;
             };
-            var template = Template(title ?? "", prompt ?? "");
+            var template = Template(title ?? "", prompt ?? "", cancel);
             var memory = Marshal.AllocHGlobal(template.Length);
             try
             {
@@ -122,7 +123,7 @@ namespace EasyPDM.SolidWorksAddin.Port
         // right, the text field across the bottom.
         private const int IdText = 4900;
 
-        private static byte[] Template(string title, string prompt)
+        private static byte[] Template(string title, string prompt, string cancel)
         {
             using (var ms = new MemoryStream())
             using (var w = new BinaryWriter(ms))
@@ -142,7 +143,7 @@ namespace EasyPDM.SolidWorksAddin.Port
                 Str(w, "MS Shell Dlg");
                 Item(w, WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, 7, 7, 190, 56, 0xFFFF, 0x0082, prompt);
                 Item(w, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 205, 7, 50, 14, IDOK, 0x0080, "OK");
-                Item(w, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 205, 25, 50, 14, IDCANCEL, 0x0080, "Cancel");
+                Item(w, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 205, 25, 50, 14, IDCANCEL, 0x0080, cancel);
                 Item(w, WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 7, 74, 248, 13, IdText, 0x0081, "");
                 return ms.ToArray();
             }

@@ -110,6 +110,10 @@ namespace EasyPDM.SolidWorksAddin.Port
             return table.TryGetValue(key, out var text) ? text : "";
         }
 
+        /// InputBox with its Cancel button in Ukrainian too; in the macros' languages it stays VBA's "Cancel".
+        protected string InputBox(string prompt, string title, string defaultText = "") =>
+            VbaDialogs.InputBox(prompt, title, defaultText, GetLang() == "uk" ? "Скасувати" : "Cancel");
+
         // --- Log (LogFilePath, LogLine) ------------------------------------------------------------
 
         protected string LogFilePath() => Path.Combine(Path.GetTempPath(), LogFileName);
