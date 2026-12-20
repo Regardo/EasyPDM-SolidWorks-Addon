@@ -16,7 +16,7 @@ menu and the **EasyPDM document panel** in the Task Pane.
 | **Report** | Opens the active document's item in the browser with EasyPDM's *Report a problem* form on it. Needs EasyPDM 26.12.18; an older server shows just the item. |
 | **Log in/out** | Logs in (the Upload macro's `LoginInBrowser`, approved in the browser) or out (`Logout`); pressed while you are signed in. |
 | **Panel** | Opens the document panel. |
-| **Use macros** | Menu only (**Tools → EasyPDM**). Checked: the commands run the EasyPDM macros, as before. Unchecked: they run the add-in's own C# port of the macros, where a command has one (so far Log in/out); the others still run the macros. |
+| **Use macros** | Menu only (**Tools → EasyPDM**). Checked: the commands run the EasyPDM macros, as before. Unchecked: they run the add-in's own C# port of the macros, where a command has one (so far Download and Log in/out); Upload still runs the macro. |
 
 The **document panel** shows who is signed in and to which server, the active document's item
 (record, name, revision, status, who holds the lock) with Refresh, Open in browser, Lock for

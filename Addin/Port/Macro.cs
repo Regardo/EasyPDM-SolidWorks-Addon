@@ -314,7 +314,7 @@ namespace EasyPDM.SolidWorksAddin.Port
         }
 
         // The macros' cache-buster: Format(Now, "yyyymmddhhnnss") & CStr(Timer).
-        private static string CacheBuster(string path) =>
+        protected static string CacheBuster(string path) =>
             (path.Contains("?") ? "&" : "?") + "_ts=" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)
             + DateTime.Now.TimeOfDay.TotalSeconds.ToString("0.##", CultureInfo.CurrentCulture);
 

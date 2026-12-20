@@ -32,7 +32,7 @@ None of them is changed from here.
   default: the macros). A command without a port yet runs as the macro either way
   (`RunMacroOrPort` in `EasyPdmAddin.cs`).
 - **Where the port lives.** `Addin/Port/`: `Macro.cs` the code both macros share, one class per
-  macro (`EasyPDMUpload.cs`, later `EasyPDMDownload.cs`) for the rest, `VbaDialogs.cs` MsgBox and
+  macro (`EasyPDMDownload.cs`, `EasyPDMUpload.cs`) for the rest, `VbaDialogs.cs` MsgBox and
   InputBox as VBA shows them, `MacroTexts.cs` the macros' texts, generated from the `.bas` and
   never edited by hand (Polish and German stay transliterated, exactly as in the macros).
 - **The C# logs like the macro.** Same lines for the same steps, so one operation run through the

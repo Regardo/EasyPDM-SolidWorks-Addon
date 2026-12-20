@@ -244,7 +244,7 @@ namespace EasyPDM.SolidWorksAddin
         public void OnDownload()
         {
             if (EnsureSignedIn())
-                RunMacro("EasyPDMDownload.swp", "EasyPDMDownload", "main");
+                RunMacroOrPort("EasyPDMDownload.swp", "EasyPDMDownload", "main", () => new Port.EasyPDMDownload(_sw).main());
             RefreshPanel();
         }
 
