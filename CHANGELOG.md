@@ -6,6 +6,12 @@ and the drawing sheet were released with EasyPDM itself; see the
 
 ## [Unreleased]
 
+## [26.12.21.1]
+
+**In short:** the add-in runs Upload, Download and Log in/out itself, without the macros, and speaks Ukrainian.
+
+Update: close SOLIDWORKS, unpack the new zip over the old add-in folder and run `install.cmd` again. The macros are the same as in 26.12.21; they run only with Tools → EasyPDM → Use macros checked.
+
 ### Added
 - **Use macros.** A new item in the Tools → EasyPDM menu chooses what runs the commands: the add-in's own C# port of the EasyPDM macros (unchecked, the default) or the macros themselves (checked). Download, Upload and Log in/out are ported, so by default no macro runs; the macros stay in the zip as the way back.
 - **Ukrainian.** The add-in speaks Ukrainian too: its menus, the document panel and the windows of Upload, Download and Log in/out. Tools → EasyPDM → **Language** chooses English, Polish, German or Ukrainian; Auto, the default, follows SOLIDWORKS as before, and picks Ukrainian when SOLIDWORKS would be in English and Windows is in Ukrainian (SOLIDWORKS has no Ukrainian). The menus and the panel change when SOLIDWORKS starts again. With Use macros checked the macros keep their English, Polish and German.
